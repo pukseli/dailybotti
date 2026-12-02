@@ -60,10 +60,12 @@ import {
   handleMattoText,
   mattoBallotCommand,
   mattoCommand,
+  mattoRankingCommand,
   mattoResetCommand,
   mattoTick,
   statsitCommand,
   testMattoCommand,
+  topStatCommand,
 } from "./matto";
 import { GAMES, dayForResult, gameById, matchGameArg, parseResults, parseRoundData, type GameId, type ParsedResult } from "./games";
 import {
@@ -686,6 +688,17 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "hahmostatsit":
       await statsitCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
+    case "mattoranking":
+    case "mattotop":
+    case "vahvimmat":
+    case "hahmotop":
+      await mattoRankingCommand(ctx, msg);
+      return;
+    case "topstat":
+    case "statstop":
+    case "mattostat":
+      await topStatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
+      return;
     case "mattoaanesta":
       await mattoBallotCommand(ctx, msg, user, settings);
       return;
@@ -803,6 +816,17 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
     case "stats":
     case "hahmostatsit":
       await statsitCommand(ctx, msg, msg.text ?? msg.caption ?? "");
+      return;
+    case "mattoranking":
+    case "mattotop":
+    case "vahvimmat":
+    case "hahmotop":
+      await mattoRankingCommand(ctx, msg);
+      return;
+    case "topstat":
+    case "statstop":
+    case "mattostat":
+      await topStatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "mattoaanesta":
       if (msg.from && !msg.sender_chat) await mattoBallotCommand(ctx, msg, msg.from, settings);

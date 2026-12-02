@@ -603,6 +603,8 @@ export function renderCommands(): string {
     "• <code>/mattoaanesta</code> – Pyydä uusi mättö-äänestyslippu yksityisesti",
     "• <code>/mattonollaa</code> – Nollaa äänestys (draftit säilyvät) tai <code>/mattonollaa kaikki</code> koko päivän peli",
     "• <code>/statsit [nimi]</code> – Näytä hahmon D&D-statsit",
+    "• <code>/mattoranking</code> – Top 5 vahvimmat ja heikoimmat hahmot kokonaisstatsien mukaan",
+    "• <code>/topstat [stat] [pohja]</code> – Top 5 tietylle statsille (<code>str</code>/<code>dex</code>/<code>con</code>/<code>int</code>/<code>wis</code>/<code>cha</code>) sekä hahmon muut statsit",
     "• Draft ilman nappeja: vastaa botille <code>pidä</code> / <code>ohita</code> (tai <code>p</code> / <code>o</code>)",
     "• Äänestys ilman nappeja: vastaa joukkueen nimellä (esim. <code>Alfa</code>) tai <code>a</code>/<code>b</code>; <code>alusta</code> aloittaa uudelleen",
     "",

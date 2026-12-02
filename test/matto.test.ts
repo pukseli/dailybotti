@@ -8,14 +8,19 @@ import {
   canRemove,
   canSkip,
   computeMattoStatChanges,
+  formatOtherStats,
   isBallotComplete,
   matchupsForVoter,
   mattoPercent,
   mattoScores,
   mustKeep,
   parseDraftTextChoice,
+  parseStatArg,
+  rankByStat,
+  rankStrongestWeakest,
   removalOutcome,
   shuffled,
+  type CharacterRow,
 } from "../src/matto";
 import {
   BOT_USERNAME,
@@ -810,5 +815,199 @@ describe("matto flow", () => {
       (c) => c.method === "answerCallbackQuery" && String(c.params.text).includes("Vain rekisteröityneet"),
     );
     expect(answer).toBeTruthy();
+  });
+});
+
+describe("Daily Mättö stat analysis commands (/mattoranking & /topstat)", () => {
+  const makeChar = (
+    id: number,
+    name: string,
+    stats: Partial<Pick<CharacterRow, "str" | "dex" | "con" | "int" | "wis" | "cha">> = {},
+    retired_at: string | null = null,
+  ): CharacterRow => ({
+    id,
+    name,
+    strength: "strong",
+    str: stats.str ?? 10,
+    dex: stats.dex ?? 10,
+    con: stats.con ?? 10,
+    int: stats.int ?? 10,
+    wis: stats.wis ?? 10,
+    cha: stats.cha ?? 10,
+    retired_at,
+  });
+
+  beforeEach(async () => {
+    await env.DB.prepare("UPDATE matto_characters SET str = 10, dex = 10, con = 10, int = 10, wis = 10, cha = 10").run();
+  });
+
+  it("parseStatArg supports English codes and Finnish names", () => {
+    expect(parseStatArg("STR")).toBe("str");
+    expect(parseStatArg("voima")).toBe("str");
+    expect(parseStatArg("dex")).toBe("dex");
+    expect(parseStatArg("ketteryys")).toBe("dex");
+    expect(parseStatArg("con")).toBe("con");
+    expect(parseStatArg("kestävyys")).toBe("con");
+    expect(parseStatArg("kestavyys")).toBe("con");
+    expect(parseStatArg("INT")).toBe("int");
+    expect(parseStatArg("äly")).toBe("int");
+    expect(parseStatArg("alykkyys")).toBe("int");
+    expect(parseStatArg("wis")).toBe("wis");
+    expect(parseStatArg("viisaus")).toBe("wis");
+    expect(parseStatArg("cha")).toBe("cha");
+    expect(parseStatArg("karisma")).toBe("cha");
+    expect(parseStatArg("tuntematon")).toBeNull();
+  });
+
+  it("formatOtherStats lists the remaining 5 stats in order without repeating excluded stat", () => {
+    const c = makeChar(1, "Test", { str: 12, dex: 11, con: 10, int: 9, wis: 13, cha: 8 });
+    expect(formatOtherStats(c, "str")).toBe("DEX 11 · CON 10 · INT 9 · WIS 13 · CHA 8");
+    expect(formatOtherStats(c, "wis")).toBe("STR 12 · DEX 11 · CON 10 · INT 9 · CHA 8");
+  });
+
+  it("rankStrongestWeakest separates strongest (>60) and weakest (<60), excludes retired/untouched, and tracks ties", () => {
+    const chars: CharacterRow[] = [
+      makeChar(1, "Vahva1", { str: 12, dex: 11 }), // 63
+      makeChar(2, "Vahva2", { str: 12 }), // 62
+      makeChar(3, "Vahva3", { dex: 11, con: 11 }), // 62 (max single 11 < Vahva2's 12)
+      makeChar(4, "Vahva4", { int: 11 }), // 61
+      makeChar(5, "Vahva5", { wis: 11 }), // 61
+      makeChar(6, "Vahva6", { cha: 11 }), // 61 (tied at rank 5 total=61)
+      makeChar(7, "Poistettu", { str: 15 }, "2026-11-30T00:00:00Z"), // retired, excluded
+      makeChar(8, "Koskematon"), // 60, untouched
+      makeChar(9, "NetNolla", { str: 11, dex: 9 }), // 60, changed but net 0
+      makeChar(10, "Heikko1", { str: 8, con: 9 }), // 57
+      makeChar(11, "Heikko2", { wis: 8 }), // 58
+      makeChar(12, "Heikko3", { int: 9, cha: 9 }), // 58 (min single 9 > Heikko2's 8)
+      makeChar(13, "Heikko4", { dex: 9 }), // 59
+    ];
+
+    const res = rankStrongestWeakest(chars, 5);
+    expect(res.changedCount).toBe(11);
+    expect(res.strongest.map((e) => e.character.name)).toEqual(["Vahva1", "Vahva2", "Vahva3", "Vahva4", "Vahva5"]);
+    expect(res.strongestTiesAtCutoff).toBe(1);
+    expect(res.weakest.map((e) => e.character.name)).toEqual(["Heikko1", "Heikko2", "Heikko3", "Heikko4"]);
+    expect(res.weakestTiesAtCutoff).toBe(0);
+  });
+
+  it("rankByStat handles top and bottom modes, breaks ties by total, and excludes retired", () => {
+    const chars: CharacterRow[] = [
+      makeChar(1, "A", { str: 12, dex: 10 }), // STR 12, total 62
+      makeChar(2, "B", { str: 12, dex: 11 }), // STR 12, total 63 -> beats A
+      makeChar(3, "C", { str: 11, dex: 11 }), // STR 11, total 62
+      makeChar(4, "D", { str: 11, dex: 10 }), // STR 11, total 61
+      makeChar(5, "E", { str: 11, dex: 9 }), // STR 11, total 60
+      makeChar(6, "F", { str: 11, dex: 9 }), // STR 11, total 60 (tied at cutoff)
+      makeChar(7, "G", { str: 15 }, "2026-11-30T00:00:00Z"), // retired
+      makeChar(8, "H", { str: 9, con: 9 }), // STR 9, total 58
+      makeChar(9, "I", { str: 9, con: 10 }), // STR 9, total 59
+    ];
+
+    const top = rankByStat(chars, "str", "top", 5);
+    expect(top.entries.map((e) => e.character.name)).toEqual(["B", "A", "C", "D", "E"]);
+    expect(top.tiesAtCutoff).toBe(1);
+
+    const bot = rankByStat(chars, "str", "bottom", 5);
+    expect(bot.entries.map((e) => e.character.name)).toEqual(["H", "I"]);
+    expect(bot.tiesAtCutoff).toBe(0);
+  });
+
+  it("/mattoranking reports baseline message when no stats have changed", async () => {
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/mattoranking"));
+    const text = tg.lastTextTo(GROUP);
+    expect(text).toContain("Daily Mättö · Hahmoranking");
+    expect(text).toContain("eivät ole vielä muuttuneet");
+  });
+
+  it("/mattoranking renders separate Top 5 strongest and weakest lists, excludes retired, and formats ISO-8601 date", async () => {
+    const { results: chars } = await env.DB.prepare("SELECT id, name FROM matto_characters ORDER BY id LIMIT 13").all<{
+      id: number;
+      name: string;
+    }>();
+    expect(chars.length).toBeGreaterThanOrEqual(13);
+
+    // 6 strongest (>60), 1 retired high-stat char, 5 weakest (<60), 1 net-0
+    await env.DB.batch([
+      env.DB.prepare("UPDATE matto_characters SET str = 12, dex = 11 WHERE id = ?").bind(chars[0]!.id), // +3 (63)
+      env.DB.prepare("UPDATE matto_characters SET con = 12 WHERE id = ?").bind(chars[1]!.id), // +2 (62)
+      env.DB.prepare("UPDATE matto_characters SET wis = 11 WHERE id = ?").bind(chars[2]!.id), // +1 (61)
+      env.DB.prepare("UPDATE matto_characters SET int = 11 WHERE id = ?").bind(chars[3]!.id), // +1 (61)
+      env.DB.prepare("UPDATE matto_characters SET cha = 11 WHERE id = ?").bind(chars[4]!.id), // +1 (61)
+      env.DB.prepare("UPDATE matto_characters SET dex = 11 WHERE id = ?").bind(chars[5]!.id), // +1 (61) -> 6th strongest
+      env.DB.prepare("UPDATE matto_characters SET str = 18, retired_at = '2026-11-29T12:00:00Z' WHERE id = ?").bind(chars[6]!.id),
+      env.DB.prepare("UPDATE matto_characters SET str = 8, con = 9 WHERE id = ?").bind(chars[7]!.id), // -3 (57)
+      env.DB.prepare("UPDATE matto_characters SET dex = 8 WHERE id = ?").bind(chars[8]!.id), // -2 (58)
+      env.DB.prepare("UPDATE matto_characters SET wis = 9 WHERE id = ?").bind(chars[9]!.id), // -1 (59)
+      env.DB.prepare("UPDATE matto_characters SET int = 9 WHERE id = ?").bind(chars[10]!.id), // -1 (59)
+      env.DB.prepare("UPDATE matto_characters SET cha = 9 WHERE id = ?").bind(chars[11]!.id), // -1 (59)
+      env.DB.prepare("UPDATE matto_characters SET str = 11, dex = 9 WHERE id = ?").bind(chars[12]!.id), // net 0 (60)
+      env.DB.prepare("INSERT INTO matto_stat_changes (day, character_id, stat, delta) VALUES ('2026-11-30', ?, 'str', 1)").bind(chars[0]!.id),
+    ]);
+
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/mattoranking"));
+    const groupText = tg.lastTextTo(GROUP);
+    expect(groupText).toContain("Top 5 vahvimmat");
+    expect(groupText).toContain("Top 5 heikoimmat");
+    expect(groupText).toContain("12 hahmoa muuttunut (1 mättö, viimeisin 2026-11-30)");
+    expect(groupText).toContain("63</b> (+3)");
+    expect(groupText).toContain("57</b> (-3)");
+    expect(groupText).toContain("(+1 muuta tasoissa)");
+    expect(groupText).not.toContain(chars[6]!.name);
+
+    // Alias /mattotop works in private chat too
+    await handleUpdate(makeCtx(tg, FRI_NOON), dm(anna, "/mattotop"));
+    const dmText = tg.lastTextTo(anna.id);
+    expect(dmText).toContain("Daily Mättö · Hahmoranking");
+    expect(dmText).toContain("Top 5 vahvimmat");
+  });
+
+  it("/topstat handles overview, Finnish/English stat queries, pohja mode, and invalid input", async () => {
+    const { results: chars } = await env.DB.prepare("SELECT id, name FROM matto_characters ORDER BY id LIMIT 4").all<{
+      id: number;
+      name: string;
+    }>();
+
+    await env.DB.batch([
+      env.DB.prepare("UPDATE matto_characters SET str = 12, wis = 11 WHERE id = ?").bind(chars[0]!.id), // STR 12, total 63
+      env.DB.prepare("UPDATE matto_characters SET str = 11, cha = 11 WHERE id = ?").bind(chars[1]!.id), // STR 11, total 62
+      env.DB.prepare("UPDATE matto_characters SET str = 9, con = 9 WHERE id = ?").bind(chars[2]!.id), // STR 9, total 58
+    ]);
+
+    // No arguments -> 6-stat leader overview
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat"));
+    const overview = tg.lastTextTo(GROUP);
+    expect(overview).toContain("Statsien kärkihahmot");
+    expect(overview).toContain("STR</b> (Voima)");
+    expect(overview).toContain("ei vielä yli 10");
+
+    // /topstat str -> Top 5 STR with remaining 5 stats in <code>
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat str"));
+    const strTop = tg.lastTextTo(GROUP);
+    expect(strTop).toContain("Top 5 STR (Voima)");
+    expect(strTop).toContain("STR 12</b> (yht. 63, +3)");
+    expect(strTop).toContain("<code>DEX 10 · CON 10 · INT 10 · WIS 11 · CHA 10</code>");
+    expect(strTop).not.toContain("<code>STR ");
+
+    // Finnish stat name + alias /statstop in DM
+    await handleUpdate(makeCtx(tg, FRI_NOON), dm(anna, "/statstop viisaus"));
+    const wisTop = tg.lastTextTo(anna.id);
+    expect(wisTop).toContain("Top 5 WIS (Viisaus)");
+    expect(wisTop).toContain("WIS 11</b> (yht. 63, +3)");
+    expect(wisTop).toContain("<code>STR 12 · DEX 10 · CON 10 · INT 10 · CHA 10</code>");
+
+    // Bottom mode (/topstat str pohja)
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat str pohja"));
+    const strBot = tg.lastTextTo(GROUP);
+    expect(strBot).toContain("Pohja 5 STR (Voima)");
+    expect(strBot).toContain("STR 9</b> (yht. 58, -2)");
+    expect(strBot).toContain("<code>DEX 10 · CON 9 · INT 10 · WIS 10 · CHA 10</code>");
+
+    // Bottom mode when no character < 10
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat wis pohja"));
+    expect(tg.lastTextTo(GROUP)).toContain("Ei vielä hahmoja alle lähtötason (10) statsissa WIS.");
+
+    // Invalid stat
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat höpö"));
+    expect(tg.lastTextTo(GROUP)).toContain('Tuntematon statsi "höpö"');
   });
 });

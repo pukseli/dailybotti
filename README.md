@@ -137,6 +137,8 @@ The imitation contest is separate from the daily games and podiums; its medals a
 | `/mattotilanne` | both | Shows draft/vote progress or final results for today's Daily Mättö |
 | `/mattonollaa [kaikki]` | group | Resets today's Daily Mättö vote phase (or `kaikki` to wipe entire contest) |
 | `/statsit [nimi]` | both | Shows a character's D&D stats (STR, DEX, CON, INT, WIS, CHA) |
+| `/mattoranking` | both | Top 5 strongest and Top 5 weakest Daily Mättö characters by total D&D stats |
+| `/topstat [stat] [pohja]` | both | Top 5 (or bottom 5) characters for a given stat along with all other stats |
 | `/setup` | group | Links the bot to the group (admins only) |
 
 ## Maintenance

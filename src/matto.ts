@@ -5,7 +5,7 @@
 
 import { dayIsClosed, isGroupMember, reply, sendToGroup, today, tryCall, type Ctx } from "./chat";
 import { allPlayers, savePlacements, upsertPlayer, type Settings } from "./db";
-import { displayNames, escapeHtml, fit } from "./render";
+import { displayNames, escapeHtml, fit, shamePlaceMark } from "./render";
 import { placeMark, rank } from "./scoring";
 import { isNotModified, type CallbackQuery, type InlineKeyboardButton, type Message, type User } from "./telegram";
 import { addDays, daysBetween, localParts, weekMonday } from "./time";
@@ -183,6 +183,16 @@ export function isVoterBallotDone(cursor: number, allMatchups: MatchupRow[], vot
 
 export type DndStat = "str" | "dex" | "con" | "int" | "wis" | "cha";
 export const DND_STATS: readonly DndStat[] = ["str", "dex", "con", "int", "wis", "cha"];
+export const STAT_BASELINE = 10;
+export const TOTAL_BASELINE = 60;
+export const STAT_LABELS: Record<DndStat, string> = {
+  str: "Voima",
+  dex: "Ketteryys",
+  con: "Kestävyys",
+  int: "Älykkyys",
+  wis: "Viisaus",
+  cha: "Karisma",
+};
 
 export interface CharacterStats {
   str: number;
@@ -231,6 +241,70 @@ export function formatStats(c: CharacterStats): string {
   return `STR ${c.str} · DEX ${c.dex} · CON ${c.con} · INT ${c.int} · WIS ${c.wis} · CHA ${c.cha}`;
 }
 
+export function statTotal(c: CharacterStats): number {
+  return c.str + c.dex + c.con + c.int + c.wis + c.cha;
+}
+
+export function formatDelta(delta: number): string {
+  if (delta > 0) return `+${delta}`;
+  if (delta < 0) return String(delta);
+  return "±0";
+}
+
+export function formatOtherStats(c: CharacterStats, exclude: DndStat): string {
+  return DND_STATS.filter((s) => s !== exclude)
+    .map((s) => `${s.toUpperCase()} ${c[s]}`)
+    .join(" · ");
+}
+
+export function parseStatArg(token: string): DndStat | null {
+  switch (normalizeMattoText(token)) {
+    case "str":
+    case "voima":
+    case "strength":
+      return "str";
+    case "dex":
+    case "ketteryys":
+    case "dexterity":
+      return "dex";
+    case "con":
+    case "kestavyys":
+    case "constitution":
+      return "con";
+    case "int":
+    case "aly":
+    case "alykkyys":
+    case "intelligence":
+      return "int";
+    case "wis":
+    case "viisaus":
+    case "wisdom":
+      return "wis";
+    case "cha":
+    case "karisma":
+    case "charisma":
+      return "cha";
+    default:
+      return null;
+  }
+}
+
+export function isBottomModifier(token: string): boolean {
+  return [
+    "pohja",
+    "pohjat",
+    "heikoin",
+    "heikoimmat",
+    "huonoin",
+    "huonoimmat",
+    "bot",
+    "bottom",
+    "min",
+    "matalin",
+    "matalimmat",
+  ].includes(normalizeMattoText(token));
+}
+
 export function formatThemeStakes(winStat: DndStat, loseStat: DndStat): string {
   return `Voittajille +1 ${winStat.toUpperCase()} · Häviäjille -1 ${loseStat.toUpperCase()}`;
 }
@@ -250,11 +324,110 @@ export interface MattoDay {
 
 export type CharacterStrength = "strong" | "weak" | "wise";
 
-interface CharacterRow extends CharacterStats {
+export interface CharacterRow extends CharacterStats {
   id: number;
   name: string;
   strength: CharacterStrength;
   retired_at?: string | null;
+}
+
+export interface RankedCharacter {
+  character: CharacterRow;
+  total: number;
+  delta: number;
+}
+
+export interface StrongestWeakestResult {
+  strongest: RankedCharacter[];
+  strongestTiesAtCutoff: number;
+  weakest: RankedCharacter[];
+  weakestTiesAtCutoff: number;
+  changedCount: number;
+}
+
+export interface StatTopResult {
+  entries: RankedCharacter[];
+  tiesAtCutoff: number;
+}
+
+function maxSingleStat(c: CharacterStats): number {
+  return Math.max(c.str, c.dex, c.con, c.int, c.wis, c.cha);
+}
+
+function minSingleStat(c: CharacterStats): number {
+  return Math.min(c.str, c.dex, c.con, c.int, c.wis, c.cha);
+}
+
+export function rankStrongestWeakest(chars: readonly CharacterRow[], limit = 5): StrongestWeakestResult {
+  const active = chars.filter((c) => !c.retired_at);
+  const changedCount = active.filter((c) => DND_STATS.some((s) => c[s] !== STAT_BASELINE)).length;
+
+  const toRanked = (c: CharacterRow): RankedCharacter => {
+    const total = statTotal(c);
+    return { character: c, total, delta: total - TOTAL_BASELINE };
+  };
+
+  const strongPool = active
+    .filter((c) => statTotal(c) > TOTAL_BASELINE)
+    .map(toRanked)
+    .sort(
+      (a, b) =>
+        b.total - a.total ||
+        maxSingleStat(b.character) - maxSingleStat(a.character) ||
+        a.character.name.localeCompare(b.character.name, "fi"),
+    );
+
+  const strongest = strongPool.slice(0, limit);
+  const strongestTiesAtCutoff =
+    strongPool.length > limit && limit > 0
+      ? strongPool.slice(limit).filter((e) => e.total === strongest[limit - 1]!.total).length
+      : 0;
+
+  const weakPool = active
+    .filter((c) => statTotal(c) < TOTAL_BASELINE)
+    .map(toRanked)
+    .sort(
+      (a, b) =>
+        a.total - b.total ||
+        minSingleStat(a.character) - minSingleStat(b.character) ||
+        a.character.name.localeCompare(b.character.name, "fi"),
+    );
+
+  const weakest = weakPool.slice(0, limit);
+  const weakestTiesAtCutoff =
+    weakPool.length > limit && limit > 0
+      ? weakPool.slice(limit).filter((e) => e.total === weakest[limit - 1]!.total).length
+      : 0;
+
+  return { strongest, strongestTiesAtCutoff, weakest, weakestTiesAtCutoff, changedCount };
+}
+
+export function rankByStat(
+  chars: readonly CharacterRow[],
+  stat: DndStat,
+  mode: "top" | "bottom" = "top",
+  limit = 5,
+): StatTopResult {
+  const active = chars.filter((c) => !c.retired_at);
+  const pool = active
+    .filter((c) => (mode === "top" ? c[stat] > STAT_BASELINE : c[stat] < STAT_BASELINE))
+    .map((c) => {
+      const total = statTotal(c);
+      return { character: c, total, delta: total - TOTAL_BASELINE };
+    })
+    .sort((a, b) => {
+      const statDiff = mode === "top" ? b.character[stat] - a.character[stat] : a.character[stat] - b.character[stat];
+      const totalDiff = mode === "top" ? b.total - a.total : a.total - b.total;
+      return statDiff || totalDiff || a.character.name.localeCompare(b.character.name, "fi");
+    });
+
+  const entries = pool.slice(0, limit);
+  const tiesAtCutoff =
+    pool.length > limit && limit > 0
+      ? pool.slice(limit).filter((e) => e.character[stat] === entries[limit - 1]!.character[stat]).length
+      : 0;
+
+  return { entries, tiesAtCutoff };
 }
 
 interface OfferRow extends CharacterStats {
@@ -2266,4 +2439,178 @@ export async function statsitCommand(ctx: Ctx, msg: Message, rawText: string): P
     lines.push("", `<i>…ja ${matches.length - limit} muuta osumaa (tarkenna hakua).</i>`);
   }
   await reply(ctx, msg, fit(lines));
+}
+
+async function activeMattoCharacters(db: D1Database): Promise<CharacterRow[]> {
+  const { results } = await db
+    .prepare("SELECT id, name, strength, str, dex, con, int, wis, cha, retired_at FROM matto_characters WHERE retired_at IS NULL")
+    .all<CharacterRow>();
+  return results;
+}
+
+async function statChangeMeta(db: D1Database): Promise<{ days: number; lastDay: string | null }> {
+  const row = await db
+    .prepare("SELECT COUNT(DISTINCT day) AS days, MAX(day) AS last_day FROM matto_stat_changes")
+    .first<{ days: number | null; last_day: string | null }>();
+  return { days: row?.days ?? 0, lastDay: row?.last_day ?? null };
+}
+
+export function renderMattoRanking(
+  result: StrongestWeakestResult,
+  meta: { days: number; lastDay: string | null },
+): string {
+  const lines = ["⚔️ <b>Daily Mättö · Hahmoranking</b>"];
+
+  if (result.changedCount === 0) {
+    lines.push(
+      "<i>Lähtötaso 60 (6×10) · Yhdenkään aktiivisen hahmon statsit eivät ole vielä muuttuneet.</i>",
+    );
+    return fit(lines);
+  }
+
+  const metaBit =
+    meta.days > 0
+      ? ` (${meta.days} ${meta.days === 1 ? "mättö" : "mättöä"}${meta.lastDay ? `, viimeisin ${meta.lastDay}` : ""})`
+      : "";
+  lines.push(`<i>Lähtötaso 60 (6×10) · ${result.changedCount} hahmoa muuttunut${metaBit}</i>`);
+
+  lines.push("", "💪 <b>Top 5 vahvimmat</b>");
+  if (result.strongest.length === 0) {
+    lines.push("<i>Ei vielä lähtötason (60) yläpuolelle nousseita hahmoja.</i>");
+  } else {
+    result.strongest.forEach((e, i) => {
+      lines.push(
+        `${placeMark(i + 1)} <b>${escapeHtml(e.character.name)}</b> · <b>${e.total}</b> (${formatDelta(e.delta)})`,
+      );
+      lines.push(`<code>${formatStats(e.character)}</code>`);
+    });
+    if (result.strongestTiesAtCutoff > 0) {
+      lines.push(`<i>(+${result.strongestTiesAtCutoff} muuta tasoissa)</i>`);
+    }
+  }
+
+  lines.push("", "🩹 <b>Top 5 heikoimmat</b>");
+  if (result.weakest.length === 0) {
+    lines.push("<i>Ei vielä lähtötason (60) alapuolelle pudonneita hahmoja.</i>");
+  } else {
+    result.weakest.forEach((e, i) => {
+      lines.push(
+        `${shamePlaceMark(i + 1)} <b>${escapeHtml(e.character.name)}</b> · <b>${e.total}</b> (${formatDelta(e.delta)})`,
+      );
+      lines.push(`<code>${formatStats(e.character)}</code>`);
+    });
+    if (result.weakestTiesAtCutoff > 0) {
+      lines.push(`<i>(+${result.weakestTiesAtCutoff} muuta tasoissa)</i>`);
+    }
+  }
+
+  return fit(lines);
+}
+
+export function renderStatTop(stat: DndStat, mode: "top" | "bottom", result: StatTopResult): string {
+  const statCode = stat.toUpperCase();
+  const label = `${statCode} (${STAT_LABELS[stat]})`;
+  const lines = [
+    mode === "top"
+      ? `📊 <b>Daily Mättö · Top 5 ${label}</b>`
+      : `📉 <b>Daily Mättö · Pohja 5 ${label}</b>`,
+    "",
+  ];
+
+  if (result.entries.length === 0) {
+    lines.push(
+      mode === "top"
+        ? `<i>Ei vielä hahmoja yli lähtötason (10) statsissa ${statCode}.</i>`
+        : `<i>Ei vielä hahmoja alle lähtötason (10) statsissa ${statCode}.</i>`,
+    );
+    return fit(lines);
+  }
+
+  result.entries.forEach((e, i) => {
+    const mark = mode === "top" ? placeMark(i + 1) : shamePlaceMark(i + 1);
+    lines.push(
+      `${mark} <b>${escapeHtml(e.character.name)}</b> — <b>${statCode} ${e.character[stat]}</b> (yht. ${e.total}, ${formatDelta(e.delta)})`,
+    );
+    lines.push(`<code>${formatOtherStats(e.character, stat)}</code>`);
+  });
+
+  if (result.tiesAtCutoff > 0) {
+    lines.push(`<i>(+${result.tiesAtCutoff} muuta tasoissa)</i>`);
+  }
+
+  return fit(lines);
+}
+
+export function renderStatTopOverview(chars: readonly CharacterRow[]): string {
+  const lines = ["📊 <b>Daily Mättö · Statsien kärkihahmot</b>", ""];
+
+  for (const stat of DND_STATS) {
+    const statCode = stat.toUpperCase();
+    const { entries, tiesAtCutoff } = rankByStat(chars, stat, "top", 1);
+    if (entries.length === 0) {
+      lines.push(`• <b>${statCode}</b> (${STAT_LABELS[stat]}): <i>ei vielä yli 10</i>`);
+    } else {
+      const top = entries[0]!;
+      const tieNote = tiesAtCutoff > 0 ? ` (+${tiesAtCutoff} tasoissa)` : "";
+      lines.push(
+        `• <b>${statCode}</b> (${STAT_LABELS[stat]}): <b>${escapeHtml(top.character.name)}</b> (${top.character[stat]}, yht. ${top.total})${tieNote}`,
+      );
+    }
+  }
+
+  lines.push(
+    "",
+    "Top 5 tietylle statsille: <code>/topstat str</code> (<code>dex</code>, <code>con</code>, <code>int</code>, <code>wis</code>, <code>cha</code>)",
+    "Heikoimmat: <code>/topstat str pohja</code>",
+  );
+
+  return fit(lines);
+}
+
+/** /mattoranking shows Top 5 strongest and Top 5 weakest active characters by overall stat sum. */
+export async function mattoRankingCommand(ctx: Ctx, msg: Message): Promise<void> {
+  const [chars, meta] = await Promise.all([activeMattoCharacters(ctx.db), statChangeMeta(ctx.db)]);
+  const result = rankStrongestWeakest(chars, 5);
+  await reply(ctx, msg, renderMattoRanking(result, meta));
+}
+
+/** /topstat [stat] [pohja] shows Top 5 (or Bottom 5) for one stat along with all other stats. */
+export async function topStatCommand(ctx: Ctx, msg: Message, rawText: string): Promise<void> {
+  const argStr = rawText
+    .replace(/^[/!][a-zA-Z0-9_-]+(@[a-zA-Z0-9_]+)?\s*/i, "")
+    .replace(/^\[+|\]+$/g, "")
+    .trim();
+
+  if (!argStr) {
+    const chars = await activeMattoCharacters(ctx.db);
+    await reply(ctx, msg, renderStatTopOverview(chars));
+    return;
+  }
+
+  const tokens = argStr.split(/\s+/);
+  let stat: DndStat | null = null;
+  let mode: "top" | "bottom" = "top";
+  for (const tok of tokens) {
+    const parsed = parseStatArg(tok);
+    if (parsed && !stat) {
+      stat = parsed;
+      continue;
+    }
+    if (isBottomModifier(tok)) {
+      mode = "bottom";
+    }
+  }
+
+  if (!stat) {
+    await reply(
+      ctx,
+      msg,
+      `Tuntematon statsi "${escapeHtml(argStr)}".\nKäyttö: <code>/topstat &lt;str|dex|con|int|wis|cha&gt; [pohja]</code> (myös suomeksi, esim. <code>/topstat viisaus</code>)`,
+    );
+    return;
+  }
+
+  const chars = await activeMattoCharacters(ctx.db);
+  const result = rankByStat(chars, stat, mode, 5);
+  await reply(ctx, msg, renderStatTop(stat, mode, result));
 }
