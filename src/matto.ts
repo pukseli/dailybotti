@@ -33,6 +33,49 @@ function displayDay(day: string): string {
   return day.replace(/^test:/, "");
 }
 
+export type MattoSeason = "advent" | "christmas" | "valipaivat" | "new_year" | null;
+
+export function mattoSeasonForDay(day: string): MattoSeason {
+  const mmdd = displayDay(day).slice(5);
+  if (mmdd >= "12-01" && mmdd <= "12-23") return "advent";
+  if (mmdd >= "12-24" && mmdd <= "12-26") return "christmas";
+  if (mmdd >= "12-27" && mmdd <= "12-30") return "valipaivat";
+  if (mmdd === "12-31" || mmdd === "01-01") return "new_year";
+  return null;
+}
+
+export function mattoSeasonTagForDay(day: string): string | null {
+  return mattoSeasonForDay(day) !== null ? displayDay(day).slice(5) : null;
+}
+
+export interface MattoSeasonTheme {
+  season: MattoSeason;
+  emoji: string;
+  label: string | null;
+  themeEmoji: string;
+}
+
+export function mattoSeasonTheme(day: string): MattoSeasonTheme {
+  switch (mattoSeasonForDay(day)) {
+    case "advent":
+      return { season: "advent", emoji: "🎄", label: "Jouluteema", themeEmoji: "🎄" };
+    case "christmas":
+      return { season: "christmas", emoji: "🎅", label: "Joulumättö", themeEmoji: "🎁" };
+    case "valipaivat":
+      return { season: "valipaivat", emoji: "❄️", label: "Välipäivämättö", themeEmoji: "❄️" };
+    case "new_year":
+      return { season: "new_year", emoji: "🎆", label: "Uudenvuodenmättö", themeEmoji: "🎆" };
+    default:
+      return { season: null, emoji: "⚔️", label: null, themeEmoji: "" };
+  }
+}
+
+function mattoTitle(day: string, suffix = ""): string {
+  const t = mattoSeasonTheme(day);
+  if (!t.label) return `⚔️ <b>Daily Mättö${suffix}</b>`;
+  return `${t.emoji} <b>Daily Mättö · ${t.label}${suffix}</b>`;
+}
+
 // ---------- pure helpers (tested) ----------
 
 /** Fisher–Yates shuffle; does not mutate the input. */
@@ -706,10 +749,12 @@ function renderDraftCard(opts: {
   keptOffers: OfferRow[];
 }): { text: string; keyboard: InlineKeyboardButton[][] } {
   const testTag = isTestMattoDay(opts.day) ? " (testipeli)" : "";
+  const season = mattoSeasonTheme(opts.day);
+  const cardEmoji = season.season === "new_year" ? "🧨 " : season.season ? "🎁 " : "";
   const lines = [
-    `⚔️ <b>Daily Mättö${testTag}</b> · draft ${displayDay(opts.day)}`,
+    `${mattoTitle(opts.day, testTag)} · draft ${displayDay(opts.day)}`,
     "",
-    `Hahmo ${opts.position + 1}/${opts.totalOffers}: <b>${escapeHtml(opts.characterName)}</b>`,
+    `${cardEmoji}Hahmo ${opts.position + 1}/${opts.totalOffers}: <b>${escapeHtml(opts.characterName)}</b>`,
     `Valittu ${opts.kept}/${KEEP_COUNT} · tarjouksia jäljellä ${opts.remaining}`,
   ];
   if (opts.keptOffers.length) {
@@ -752,31 +797,70 @@ function renderDraftCard(opts: {
 
 function renderDraftDone(day: string, chars: OfferRow[]): string {
   const testTag = isTestMattoDay(day) ? " (testipeli)" : "";
+  const season = mattoSeasonTheme(day);
+  const doneLine =
+    season.season === "new_year"
+      ? "🎆 Äänestys alkaa, kun kaikki ovat valinneet (tai draftin deadline menee umpeen). Teema paljastuu äänestyksessä; et äänestä oman joukkueesi otteluita."
+      : season.season
+        ? "🎄 Joukkue on paketissa! Äänestys alkaa, kun kaikki ovat valinneet (tai draftin deadline menee umpeen). Teema paljastuu äänestyksessä; et äänestä oman joukkueesi otteluita."
+        : "Äänestys alkaa, kun kaikki ovat valinneet (tai draftin deadline menee umpeen). Teema paljastuu äänestyksessä; et äänestä oman joukkueesi otteluita.";
   return [
-    `⚔️ <b>Daily Mättö${testTag}</b> · draft valmis · ${displayDay(day)}`,
+    `${mattoTitle(day, testTag)} · draft valmis · ${displayDay(day)}`,
     "",
     `Joukkueesi (${KEEP_COUNT}):`,
     ...chars.map((c) => `• <b>${escapeHtml(c.name)}</b>`),
     "",
-    "Äänestys alkaa, kun kaikki ovat valinneet (tai draftin deadline menee umpeen). Teema paljastuu äänestyksessä; et äänestä oman joukkueesi otteluita.",
+    doneLine,
   ].join("\n");
 }
 
-function renderAnnouncement(botUsername: string | null, startedByName: string | null, isTest = false): string {
+function renderAnnouncement(
+  botUsername: string | null,
+  startedByName: string | null,
+  isTest = false,
+  day = "",
+): string {
   const bot = botUsername ? `@${escapeHtml(botUsername)}` : "minut";
   const who = startedByName ? `${escapeHtml(startedByName)} käynnisti` : "Viikon";
-  const title = isTest ? `⚔️ <b>Daily Mättö (testipeli) alkaa!</b>` : `⚔️ <b>Daily Mättö alkaa!</b>`;
+  const season = day ? mattoSeasonTheme(day) : { season: null, emoji: "⚔️", label: null, themeEmoji: "" };
+  const testTag = isTest ? " (testipeli)" : "";
+
+  if (!season.season) {
+    const title = isTest ? `⚔️ <b>Daily Mättö (testipeli) alkaa!</b>` : `⚔️ <b>Daily Mättö alkaa!</b>`;
+    const lines = [
+      title,
+      ...(isTest ? ["🧪 <i>Testipeli — tuloksia tai hahmojen statsimuutoksia ei tallenneta tietokantaan.</i>"] : []),
+      "",
+      `${who} mättö-pelin. Jokainen saa yksityisviestinä ${OFFER_COUNT} hahmoa yksi kerrallaan — pidä tai ohita, kunnes joukkueessa on ${KEEP_COUNT}.`,
+      `Tarjouksissa on vahvoja, viisaita ja heikkoja hahmoja (järjestys sekoitettu).`,
+      "",
+      `Draft ja äänestys toimivat myös ilman nappeja: vastaa botille <code>pidä</code>/<code>ohita</code>/<code>poista</code>, äänestyksessä joukkueen nimellä (esim. <code>Alfa</code>).`,
+      `🗑️ Poista-valinta ohittaa hahmon, arpoo tilalle yhden uuden hahmon ja vie sen mätön päättyessä ryhmän poistoäänestykseen.`,
+      `Draft päättyy klo ${DRAFT_DEADLINE} (tai heti kun kaikki ovat valmiita). Äänestyksessä teema paljastuu; et äänestä oman joukkueesi otteluita.`,
+      `Jos et ole avannut ${bot} yksityisesti, avaa ja paina Start.`,
+    ];
+    return lines.join("\n");
+  }
+
+  const flavorBySeason: Record<Exclude<MattoSeason, null>, string> = {
+    advent: "✨ <i>Joulu lähestyy ja glögi höyryää — päivän salainen mättöteema avautuu joulukalenterin luukusta!</i>",
+    christmas: "🎁 <i>Hyvää joulua! Tänään mitellään suomalaisen joulunhengen, herkkujen ja jouluperinteiden äärellä!</i>",
+    valipaivat: "🧣 <i>Välipäivien rentoa mättöä kinkun sulattelun, pakkasten ja vuodenvaihteen odotuksen hengessä!</i>",
+    new_year: "🥂 <i>Hyvää uutta vuotta! Tänään räjäytetään taivas ja kisaillaan uudenvuoden teemalla!</i>",
+  };
+  const title = `${season.emoji} <b>Daily Mättö · ${season.label}${testTag} alkaa!</b>`;
   const lines = [
     title,
+    flavorBySeason[season.season],
     ...(isTest ? ["🧪 <i>Testipeli — tuloksia tai hahmojen statsimuutoksia ei tallenneta tietokantaan.</i>"] : []),
     "",
-    `${who} mättö-pelin. Jokainen saa yksityisviestinä ${OFFER_COUNT} hahmoa yksi kerrallaan — pidä tai ohita, kunnes joukkueessa on ${KEEP_COUNT}.`,
-    `Tarjouksissa on vahvoja, viisaita ja heikkoja hahmoja (järjestys sekoitettu).`,
+    `🎁 ${who} joulukauden mättö-pelin. Jokainen saa yksityisviestinä ${OFFER_COUNT} hahmoa yksi kerrallaan — pidä tai ohita, kunnes joukkueessa on ${KEEP_COUNT}.`,
+    `✨ Tarjouksissa on vahvoja, viisaita ja heikkoja hahmoja (järjestys sekoitettu).`,
     "",
-    `Draft ja äänestys toimivat myös ilman nappeja: vastaa botille <code>pidä</code>/<code>ohita</code>/<code>poista</code>, äänestyksessä joukkueen nimellä (esim. <code>Alfa</code>).`,
+    `🕯️ Draft ja äänestys toimivat myös ilman nappeja: vastaa botille <code>pidä</code>/<code>ohita</code>/<code>poista</code>, äänestyksessä joukkueen nimellä (esim. <code>Alfa</code>).`,
     `🗑️ Poista-valinta ohittaa hahmon, arpoo tilalle yhden uuden hahmon ja vie sen mätön päättyessä ryhmän poistoäänestykseen.`,
-    `Draft päättyy klo ${DRAFT_DEADLINE} (tai heti kun kaikki ovat valmiita). Äänestyksessä teema paljastuu; et äänestä oman joukkueesi otteluita.`,
-    `Jos et ole avannut ${bot} yksityisesti, avaa ja paina Start.`,
+    `⏰ Draft päättyy klo ${DRAFT_DEADLINE} (tai heti kun kaikki ovat valmiita). Äänestyksessä päivän teema paljastuu; et äänestä oman joukkueesi otteluita.`,
+    `🎅 Jos et ole avannut ${bot} yksityisesti, avaa ja paina Start.`,
   ];
   return lines.join("\n");
 }
@@ -792,9 +876,11 @@ function renderBallot(opts: {
   roster: Map<number, OfferRow[]>;
 }): { text: string; keyboard: InlineKeyboardButton[][] } {
   const testTag = isTestMattoDay(opts.day) ? " (testipeli)" : "";
+  const season = mattoSeasonTheme(opts.day);
+  const themePrefix = season.themeEmoji ? `${season.themeEmoji} ` : "";
   const lines = [
-    `⚔️ <b>Daily Mättö${testTag}</b> · äänestys · ${displayDay(opts.day)}`,
-    `<b>Teema:</b> ${escapeHtml(opts.theme)}`,
+    `${mattoTitle(opts.day, testTag)} · äänestys · ${displayDay(opts.day)}`,
+    `${themePrefix}<b>Teema:</b> ${escapeHtml(opts.theme)}`,
     "<i>Joukkueiden omistajat paljastetaan tuloksissa. Et äänestä otteluita, joissa oma joukkueesi on mukana.</i>",
     "",
     "<b>Joukkueet</b>",
@@ -851,11 +937,14 @@ function renderVoteStatus(opts: {
   const testTag = test ? " (testipeli)" : "";
   const cmd = test ? "/testimatto" : "/matto";
   const shownDay = displayDay(opts.day);
+  const season = mattoSeasonTheme(opts.day);
+  const header = mattoTitle(opts.day, testTag);
+  const themePrefix = season.themeEmoji ? `${season.themeEmoji} ` : "";
   if (opts.phase === "draft") {
     const done = opts.drafted.filter((d) => d.done);
     const lines = [
-      `⚔️ <b>Daily Mättö${testTag}</b> · draft käynnissä · ${shownDay}`,
-      `Valitse ${KEEP_COUNT} hahmoa yksityisviestissä. Draft päättyy klo ${DRAFT_DEADLINE} tai kun kaikki ovat valmiita.`,
+      `${header} · draft käynnissä · ${shownDay}`,
+      `${season.season ? `${season.themeEmoji} ` : ""}Valitse ${KEEP_COUNT} hahmoa yksityisviestissä. Draft päättyy klo ${DRAFT_DEADLINE} tai kun kaikki ovat valmiita.`,
       "",
       `Valmiit (${done.length}/${opts.drafted.length}): ${done.length ? done.map((d) => nameOf(opts.names, d.id)).join(", ") : "–"}`,
     ];
@@ -871,10 +960,10 @@ function renderVoteStatus(opts: {
 
   const done = opts.voters.filter((v) => v.done);
   const lines = opts.closed
-    ? [`⚔️ <b>Daily Mättö${testTag}</b> · äänestys päättyi · ${shownDay}`]
+    ? [`${header} · äänestys päättyi · ${shownDay}`]
     : [
-        `⚔️ <b>Daily Mättö${testTag}</b> · äänestys käynnissä · ${shownDay}`,
-        opts.theme ? `<b>Teema:</b> ${escapeHtml(opts.theme)}` : "",
+        `${header} · äänestys käynnissä · ${shownDay}`,
+        opts.theme ? `${themePrefix}<b>Teema:</b> ${escapeHtml(opts.theme)}` : "",
         `Joukkueet anonyymejä; et äänestä oman joukkueesi otteluita. Äänestys päättyy, kun kaikki ovat äänestäneet, viimeistään ${closesLabel(opts.closeTime)}.`,
       ].filter(Boolean);
   lines.push("", `Äänestäneet (${done.length}/${opts.voters.length}): ${done.length ? done.map((v) => nameOf(opts.names, v.id)).join(", ") : "–"}`);
@@ -901,10 +990,19 @@ function renderResults(opts: {
 }): string {
   const test = isTestMattoDay(opts.day);
   const testTag = test ? " (testipeli – ei tallenneta)" : "";
+  const season = mattoSeasonTheme(opts.day);
+  const celebrationBySeason: Record<Exclude<MattoSeason, null>, string> = {
+    advent: "✨ <i>Joulutunnelma tiivistyy ja tontut kirjasivat tulokset muistiin!</i>",
+    christmas: "🎁 <i>Joulupukki tarkasti tulokset ja jakoi lahjat joukkueille!</i>",
+    valipaivat: "❄️ <i>Välipäivien taisto on ratkennut lumituiskun keskellä!</i>",
+    new_year: "🥂 <i>Rakettien loisteessa ja kuohuviinin poksahtaessa voittajat ovat selvillä!</i>",
+  };
+  const themePrefix = season.themeEmoji ? `${season.themeEmoji} ` : "";
   const lines = [
-    `⚔️ <b>Daily Mättö – tulokset${testTag}</b> · ${displayDay(opts.day)}`,
+    `${mattoTitle(opts.day, ` – tulokset${testTag}`)} · ${displayDay(opts.day)}`,
+    ...(season.season ? [celebrationBySeason[season.season]] : []),
     "",
-    `<b>Teema:</b> ${escapeHtml(opts.theme)}`,
+    `${themePrefix}<b>Teema:</b> ${escapeHtml(opts.theme)}`,
     `🎲 <b>Statsimuutokset${test ? " (ei tallennettu)" : ""}:</b> ${formatThemeStakes(opts.winStat, opts.loseStat)}`,
     "",
     "<b>Sijoitukset</b>",
@@ -934,7 +1032,30 @@ function renderResults(opts: {
 
 // ---------- contest lifecycle ----------
 
-async function pickThemeId(db: D1Database): Promise<number | null> {
+async function pickThemeId(db: D1Database, day: string): Promise<number | null> {
+  const seasonTag = mattoSeasonTagForDay(day);
+  try {
+    if (seasonTag !== null) {
+      const exact = await db
+        .prepare("SELECT id FROM matto_themes WHERE season_tag = ? ORDER BY RANDOM() LIMIT 1")
+        .bind(seasonTag)
+        .first<{ id: number }>();
+      if (exact) return exact.id;
+
+      const anySeasonal = await db
+        .prepare("SELECT id FROM matto_themes WHERE season_tag IS NOT NULL ORDER BY RANDOM() LIMIT 1")
+        .first<{ id: number }>();
+      if (anySeasonal) return anySeasonal.id;
+    } else {
+      const standard = await db
+        .prepare("SELECT id FROM matto_themes WHERE season_tag IS NULL ORDER BY RANDOM() LIMIT 1")
+        .first<{ id: number }>();
+      if (standard) return standard.id;
+    }
+  } catch (err) {
+    if (!(err instanceof Error) || !/no such column/i.test(err.message)) throw err;
+  }
+
   const row = await db.prepare("SELECT id FROM matto_themes ORDER BY RANDOM() LIMIT 1").first<{ id: number }>();
   return row?.id ?? null;
 }
@@ -994,7 +1115,7 @@ export async function startMatto(ctx: Ctx, settings: Settings, day: string, star
   const players = await allPlayers(ctx.db);
   if (players.length < 2) return "Tarvitaan vähintään kaksi rekisteröitynyttä pelaajaa.";
 
-  const themeId = await pickThemeId(ctx.db);
+  const themeId = await pickThemeId(ctx.db, day);
   if (themeId === null) return "Teemalista on tyhjä — lisää teemoja kantaan.";
 
   const [strong, weak, wise] = await Promise.all([
@@ -1028,7 +1149,7 @@ export async function startMatto(ctx: Ctx, settings: Settings, day: string, star
 
   const names = displayNames(players);
   const starterName = startedBy !== null ? (names.get(startedBy) ?? null) : null;
-  const sent = await sendToGroup(ctx, settings, renderAnnouncement(settings.botUsername, starterName, isTest));
+  const sent = await sendToGroup(ctx, settings, renderAnnouncement(settings.botUsername, starterName, isTest, day));
   await ctx.db.prepare("UPDATE matto_days SET announce_message_id = ? WHERE day = ?").bind(sent.message_id, day).run();
 
   const unreachable: number[] = [];
@@ -1230,7 +1351,7 @@ export async function openMattoVote(ctx: Ctx, settings: Settings, day: string): 
     await sendToGroup(
       ctx,
       settings,
-      `⚔️ Daily Mättö (${displayDay(day)}): äänestykseen tarvitaan vähintään 3 valmista joukkuetta (nyt ${teams.length}), joten äänestystä ei järjestetä.`,
+      `${mattoSeasonTheme(day).emoji} Daily Mättö (${displayDay(day)}): äänestykseen tarvitaan vähintään 3 valmista joukkuetta (nyt ${teams.length}), joten äänestystä ei järjestetä.`,
     );
     return;
   }
@@ -1525,7 +1646,7 @@ async function closeMatto(ctx: Ctx, settings: Settings, day: string, cancelled: 
   );
   const counted = new Map([...scores].filter(([, s]) => s.max > 0));
   if (counted.size === 0) {
-    await sendToGroup(ctx, settings, `⚔️ Daily Mättö (${displayDay(day)}): äänestys päättyi, mutta ääniä ei tullut.`);
+    await sendToGroup(ctx, settings, `${mattoSeasonTheme(day).emoji} Daily Mättö (${displayDay(day)}): äänestys päättyi, mutta ääniä ei tullut.`);
     await postRemovalVote(ctx, settings, day);
     if (isTest) await wipeMattoDay(ctx.db, day, { keepRemovals: true });
     return;
@@ -2305,19 +2426,21 @@ export async function challengeMattoCommand(ctx: Ctx, msg: Message): Promise<voi
   const baseDay = today(ctx);
   const { day, row } = await resolveOpenMattoDay(ctx.db, baseDay);
   if (!row) {
+    const season = mattoSeasonTheme(baseDay);
+    const seasonNote = season.label ? ` (${season.label} käynnistyy!)` : "";
     const monday = weekMonday(baseDay);
     const saved = await ctx.db
       .prepare("SELECT value FROM settings WHERE key = ?")
       .bind(`matto_week:${monday}`)
       .first<{ value: string }>();
     if (saved?.value && saved.value < baseDay) {
-      await reply(ctx, msg, `⚔️ Tämän viikon Daily Mättö pelattiin ${saved.value}. Seuraava arvotaan ensi viikolla, tai käynnistä /matto uutena päivänä.`);
+      await reply(ctx, msg, `${season.emoji} Tämän viikon Daily Mättö pelattiin ${saved.value}. Seuraava arvotaan ensi viikolla, tai käynnistä /matto uutena päivänä.`);
       return;
     }
     await reply(
       ctx,
       msg,
-      `⚔️ Daily Mättö ei ole käynnissä. Käynnistä ryhmässä /matto, tai odota viikon satunnaista päivää (klo ${DRAFT_TIME}).`,
+      `${season.emoji} Daily Mättö ei ole käynnissä. Käynnistä ryhmässä /matto${seasonNote}, tai odota viikon satunnaista päivää (klo ${DRAFT_TIME}).`,
     );
     return;
   }

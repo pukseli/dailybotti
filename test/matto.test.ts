@@ -13,6 +13,9 @@ import {
   matchupsForVoter,
   mattoPercent,
   mattoScores,
+  mattoSeasonForDay,
+  mattoSeasonTagForDay,
+  mattoSeasonTheme,
   mustKeep,
   parseDraftTextChoice,
   parseStatArg,
@@ -1009,5 +1012,202 @@ describe("Daily Mättö stat analysis commands (/mattoranking & /topstat)", () =
     // Invalid stat
     await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/topstat höpö"));
     expect(tg.lastTextTo(GROUP)).toContain('Tuntematon statsi "höpö"');
+  });
+});
+
+describe("Daily Mättö Christmas & New Year seasonal theme", () => {
+  async function draftThreeAt(user: User, nowIso: string): Promise<void> {
+    const messageId = firstDraftMessageId(user.id);
+    for (let i = 0; i < 3; i++) {
+      const card = latestKeyboard(user.id);
+      const keep = (card.params.reply_markup.inline_keyboard as { callback_data: string }[][])
+        .flat()
+        .find((b) => b.callback_data.startsWith("mk:"))!;
+      await handleUpdate(makeCtx(tg, nowIso), tap(user, keep.callback_data, messageId));
+    }
+  }
+
+  async function voteAllAt(nowIso: string): Promise<void> {
+    for (const p of PLAYERS) {
+      const messageId = firstBallotMessageId(p.id);
+      for (let i = 0; i < 3; i++) {
+        const ballot = latestKeyboard(p.id);
+        const pick = (ballot.params.reply_markup.inline_keyboard as { callback_data: string }[][])
+          .flat()
+          .find((b) => b.callback_data.startsWith("mv:"));
+        if (!pick) break;
+        await handleUpdate(makeCtx(tg, nowIso), tap(p, pick.callback_data, messageId));
+      }
+    }
+  }
+
+  it("detects seasonal periods and tags across calendar boundaries and test keys", () => {
+    expect(mattoSeasonForDay("2026-10-23")).toBeNull();
+    expect(mattoSeasonTagForDay("2026-10-23")).toBeNull();
+    expect(mattoSeasonForDay("2026-11-30")).toBeNull();
+    expect(mattoSeasonTagForDay("2026-11-30")).toBeNull();
+
+    expect(mattoSeasonForDay("2026-12-01")).toBe("advent");
+    expect(mattoSeasonTagForDay("2026-12-01")).toBe("12-01");
+    expect(mattoSeasonTheme("2026-12-01")).toEqual({
+      season: "advent",
+      emoji: "🎄",
+      label: "Jouluteema",
+      themeEmoji: "🎄",
+    });
+
+    expect(mattoSeasonForDay("2026-12-23")).toBe("advent");
+    expect(mattoSeasonTagForDay("2026-12-23")).toBe("12-23");
+
+    expect(mattoSeasonForDay("2026-12-24")).toBe("christmas");
+    expect(mattoSeasonTagForDay("2026-12-24")).toBe("12-24");
+    expect(mattoSeasonForDay("test:2026-12-24")).toBe("christmas");
+    expect(mattoSeasonTagForDay("test:2026-12-24")).toBe("12-24");
+    expect(mattoSeasonTheme("2026-12-25")).toEqual({
+      season: "christmas",
+      emoji: "🎅",
+      label: "Joulumättö",
+      themeEmoji: "🎁",
+    });
+    expect(mattoSeasonForDay("2026-12-26")).toBe("christmas");
+
+    expect(mattoSeasonForDay("2026-12-27")).toBe("valipaivat");
+    expect(mattoSeasonForDay("2026-12-30")).toBe("valipaivat");
+    expect(mattoSeasonTheme("2026-12-28")).toEqual({
+      season: "valipaivat",
+      emoji: "❄️",
+      label: "Välipäivämättö",
+      themeEmoji: "❄️",
+    });
+
+    expect(mattoSeasonForDay("2026-12-31")).toBe("new_year");
+    expect(mattoSeasonTagForDay("2026-12-31")).toBe("12-31");
+    expect(mattoSeasonForDay("2027-01-01")).toBe("new_year");
+    expect(mattoSeasonTagForDay("2027-01-01")).toBe("01-01");
+    expect(mattoSeasonTheme("2027-01-01")).toEqual({
+      season: "new_year",
+      emoji: "🎆",
+      label: "Uudenvuodenmättö",
+      themeEmoji: "🎆",
+    });
+
+    expect(mattoSeasonForDay("2027-01-02")).toBeNull();
+    expect(mattoSeasonTagForDay("2027-01-02")).toBeNull();
+  });
+
+  it("seeds >= 3 unique valid Finnish themes per day for 12-01..12-31 and 01-01 without regional dates", async () => {
+    const expectedTags: string[] = [];
+    for (let d = 1; d <= 31; d++) {
+      expectedTags.push(`12-${String(d).padStart(2, "0")}`);
+    }
+    expectedTags.push("01-01");
+
+    const { results } = await env.DB.prepare(
+      "SELECT text, kind, win_stat, lose_stat, season_tag FROM matto_themes WHERE season_tag IS NOT NULL",
+    ).all<{ text: string; kind: string; win_stat: string; lose_stat: string; season_tag: string }>();
+
+    const counts = new Map<string, number>();
+    const validStats = new Set(["str", "dex", "con", "int", "wis", "cha"]);
+    for (const row of results) {
+      expect(["serious", "funny"]).toContain(row.kind);
+      expect(validStats.has(row.win_stat)).toBe(true);
+      expect(validStats.has(row.lose_stat)).toBe(true);
+      expect(row.text).not.toMatch(/\b\d{1,2}\.\d{1,2}\./);
+      counts.set(row.season_tag, (counts.get(row.season_tag) ?? 0) + 1);
+    }
+
+    for (const tag of expectedTags) {
+      expect(counts.get(tag) ?? 0, `season_tag ${tag} should have at least 3 themes`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("runs seasonal games with matching day themes and festive emoji copy across periods", async () => {
+    const cases = [
+      { day: "2026-12-11", now: "2026-12-11T10:00:00Z", tag: "12-11", emoji: "🎄", label: "Jouluteema", cardEmoji: "🎁" },
+      { day: "2026-12-24", now: "2026-12-24T10:00:00Z", tag: "12-24", emoji: "🎅", label: "Joulumättö", cardEmoji: "🎁" },
+      { day: "2026-12-28", now: "2026-12-28T10:00:00Z", tag: "12-28", emoji: "❄️", label: "Välipäivämättö", cardEmoji: "🎁" },
+      { day: "2026-12-31", now: "2026-12-31T10:00:00Z", tag: "12-31", emoji: "🎆", label: "Uudenvuodenmättö", cardEmoji: "🧨" },
+      { day: "2027-01-01", now: "2027-01-01T10:00:00Z", tag: "01-01", emoji: "🎆", label: "Uudenvuodenmättö", cardEmoji: "🧨" },
+    ];
+
+    for (const c of cases) {
+      await resetDb();
+      tg = new FakeTelegram();
+      await env.DB.prepare(
+        "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?)",
+      )
+        .bind(BOT_USERNAME, COMMAND_MENUS, String(GROUP))
+        .run();
+
+      await register(c.now);
+      await handleUpdate(makeCtx(tg, c.now), inGroup(anna, "/matto"));
+
+      const picked = await env.DB.prepare(
+        "SELECT t.season_tag FROM matto_days d JOIN matto_themes t ON t.id = d.theme_id WHERE d.day = ?",
+      )
+        .bind(c.day)
+        .first<{ season_tag: string | null }>();
+      expect(picked?.season_tag).toBe(c.tag);
+
+      const announce = tg.sentTo(GROUP).map((m) => String(m.params.text)).find((t) => t.includes("alkaa!"));
+      expect(announce).toContain(c.emoji);
+      expect(announce).toContain(c.label);
+
+      const draftCard = tg.sentTo(anna.id).filter((m) => m.params.reply_markup).at(-1);
+      expect(String(draftCard?.params.text)).toContain(c.emoji);
+      expect(String(draftCard?.params.text)).toContain(c.label);
+      expect(String(draftCard?.params.text)).toContain(`${c.cardEmoji} Hahmo 1/8`);
+
+      for (const p of PLAYERS) await draftThreeAt(p, c.now);
+
+      const ballot = tg.sentTo(ben.id).find((m) => String(m.params.text).includes("äänestys"));
+      expect(String(ballot?.params.text)).toContain(c.emoji);
+      expect(String(ballot?.params.text)).toContain(c.label);
+      expect(String(ballot?.params.text)).toContain("<b>Teema:</b>");
+
+      await voteAllAt(c.now);
+
+      const results = tg.sentTo(GROUP).map((m) => String(m.params.text)).find((t) => t.includes("tulokset"));
+      expect(results).toContain(c.emoji);
+      expect(results).toContain(c.label);
+      expect(results).toContain("<b>Teema:</b>");
+    }
+  });
+
+  it("strips test: prefix for /testimatto on Christmas Eve and excludes seasonal themes outside Dec 1–Jan 1", async () => {
+    await register("2026-12-24T10:00:00Z");
+    await handleUpdate(makeCtx(tg, "2026-12-24T10:00:00Z"), inGroup(anna, "/testimatto"));
+
+    const testPicked = await env.DB.prepare(
+      "SELECT t.season_tag FROM matto_days d JOIN matto_themes t ON t.id = d.theme_id WHERE d.day = ?",
+    )
+      .bind("test:2026-12-24")
+      .first<{ season_tag: string | null }>();
+    expect(testPicked?.season_tag).toBe("12-24");
+
+    const announce = tg.sentTo(GROUP).map((m) => String(m.params.text)).find((t) => t.includes("(testipeli)"));
+    expect(announce).toContain("🎅");
+    expect(announce).toContain("Joulumättö");
+
+    // Outside season (2026-10-23): standard theme (season_tag IS NULL) and standard copy
+    await resetDb();
+    tg = new FakeTelegram();
+    await env.DB.prepare(
+      "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?)",
+    )
+      .bind(BOT_USERNAME, COMMAND_MENUS, String(GROUP))
+      .run();
+    await register(FRI_NOON);
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/matto"));
+
+    const regularPicked = await env.DB.prepare(
+      "SELECT t.season_tag FROM matto_days d JOIN matto_themes t ON t.id = d.theme_id WHERE d.day = ?",
+    )
+      .bind(DAY)
+      .first<{ season_tag: string | null }>();
+    expect(regularPicked?.season_tag).toBeNull();
+
+    const regularAnnounce = tg.sentTo(GROUP).map((m) => String(m.params.text)).find((t) => t.includes("alkaa!"));
+    expect(regularAnnounce).toContain("⚔️ <b>Daily Mättö alkaa!</b>");
   });
 });
