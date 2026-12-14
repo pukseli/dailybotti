@@ -13,7 +13,8 @@ export interface Standing {
   rank: number;
 }
 
-export type Category = GameId | "imitation" | "matto" | "overall";
+/** "league" is a weekly season, saved under its Monday. */
+export type Category = GameId | "imitation" | "matto" | "league" | "overall";
 
 /** Highest value first. Equal values share a rank and the next rank is skipped (1, 1, 3). */
 export function rank(entries: { playerId: number; value: number }[]): Standing[] {

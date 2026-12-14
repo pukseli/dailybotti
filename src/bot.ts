@@ -37,6 +37,7 @@ import { dayIsClosed, EXPECTED_PLAYERS, isGroupMember, reply, send, sendToGroup,
 
 export { EXPECTED_PLAYERS };
 import { syncCommandMenus } from "./commands";
+import { leagueBlockForDay, leagueText, leagueTick } from "./league";
 import {
   awardAnimePoints,
   getRenderedAnimeLeaderboard,
@@ -650,6 +651,10 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "leaderboard":
       await reply(ctx, msg, await leaderboardText(ctx));
       return;
+    case "viikko":
+    case "liiga":
+      await reply(ctx, msg, await leagueText(ctx));
+      return;
     case "dashboard":
     case "tilastot":
       await reply(ctx, msg, renderDashboard({ updatedAt: settings.dashboardUpdatedAt, timeZone: ctx.timeZone }));
@@ -774,6 +779,10 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
       return;
     case "leaderboard":
       await reply(ctx, msg, await leaderboardText(ctx));
+      return;
+    case "viikko":
+    case "liiga":
+      await reply(ctx, msg, await leagueText(ctx));
       return;
     case "dashboard":
     case "tilastot":
@@ -1479,7 +1488,10 @@ Regressoidut pisteet: ${regressedScore.toFixed(1)} / ${maxTotal}`;
     }
   }
 
-  await sendToGroup(ctx, settings, renderSummary({ day, standings, results, names, blowoutReport, newWorstAlerts }));
+  // The week's league table goes under the podium (the day's placements are saved above, so it counts).
+  const league = await leagueBlockForDay(ctx, day);
+  const summary = renderSummary({ day, standings, results, names, blowoutReport, newWorstAlerts });
+  await sendToGroup(ctx, settings, league ? `${summary}\n\n${league}` : summary);
   await markFinalized(ctx.db, day, ctx.now.toISOString());
   await refreshBoardSafely(ctx, settings, [day]); // flip the board to "closed"
 }
@@ -1518,6 +1530,13 @@ export async function tick(ctx: Ctx): Promise<void> {
   } catch (err) {
     // Leave the day open; the next run tries again, keeping days in order.
     console.error("finalize failed", err);
+  }
+
+  // After the podiums, so a season ends only once its Sunday has one.
+  try {
+    await leagueTick(ctx, settings);
+  } catch (err) {
+    console.error("league step failed", err); // tried again next minute
   }
 
   const day = today(ctx);

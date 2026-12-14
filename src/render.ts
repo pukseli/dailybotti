@@ -398,6 +398,13 @@ export function renderLeaderboard(stats: StatsRow[], names: Map<number, string>)
     lines.push(`${i + 1}. ${nameOf(names, s.player_id)}  ${medalCounts(s)} · ${s.average.toFixed(1)} · ${s.played}`);
   });
 
+  // Weekly league seasons. Like the daily podium, they're left out of the medal totals below.
+  const seasons = stats.filter((s) => s.category === "league").sort((a, b) => byMedals(a, b) || byName(a.player_id, b.player_id));
+  if (seasons.length > 0) {
+    lines.push("", "<b>📅 Viikkoliiga</b> <i>(kausien sijoitukset · kausia)</i>");
+    seasons.forEach((s, i) => lines.push(`${i + 1}. ${nameOf(names, s.player_id)}  ${medalCounts(s)} · ${s.played}`));
+  }
+
   // Every event's medals added up. The daily podium is left out, since it ranks the same games again.
   const eventStats = stats.filter((s) => MEDAL_EVENTS.some((e) => e.category === s.category));
   const totals = new Map<number, Medals>();
@@ -452,6 +459,12 @@ export function renderPlayerStats(name: string, stats: StatsRow[]): string {
   if (matto) {
     lines.push(
       `<b>⚔️ Daily Mättö</b>: ${medalCounts(matto)} · avg ${Math.round(matto.average)} % · best ${Math.round(matto.best)} % · ${matto.played} played`,
+    );
+  }
+  const league = stats.find((x) => x.category === "league");
+  if (league) {
+    lines.push(
+      `<b>📅 Viikkoliiga</b>: ${medalCounts(league)} · paras kausi ${league.best.toFixed(1)} p · ${league.played} ${league.played === 1 ? "kausi" : "kautta"}`,
     );
   }
   return lines.join("\n");
@@ -582,6 +595,7 @@ export function renderCommands(): string {
     "• <code>/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro]</code> (tai <code>/tulokset</code>) – Pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "• <code>/me</code> – Omat tilastot, mitalit, keskiarvot ja ennätykset",
     "• <code>/leaderboard</code> – Kaikkien aikojen tilanne ja lajivoitot",
+    "• <code>/viikko</code> (tai <code>/liiga</code>) – Viikkoliigan tilanne: viikon pisteet, ero kärkeen ja jäljellä olevat päivät",
     "• <code>/regressio [pelaaja | kärki]</code> – Hajonta- ja outlier-analyysi (ilman nimeä tilastokärjestä, nimen kanssa valitusta pelaajasta, tai vastauksena viestiin sen tuloksesta)",
     "• <code>/animepiste</code> – Animepisteet ja animetietoisuuden tilanne UwU",
     "• <code>/dashboard</code> (tai <code>/tilastot</code>) – Linkki tilastodashboardiin ja sen viimeisin päivitysaika",
@@ -656,6 +670,7 @@ export function renderHelp(opts: { closeTime: string; timeZone: string; linked: 
     "• Vain ensimmäinen tulos kustakin pelistä lasketaan.",
     "• Size It Up lasketaan sille päivälle, jona lähetät sen, joten lähetä se ennen päivän sulkeutumista. Vanhoja pelejä, kuten arkistosta pelattuja, ei lasketa.",
     "• Kokonaispisteet: jokainen peli prosentteina maksimistaan, yhteensä enintään 300. Pelaamatta jäänyt peli on 0.",
+    `• Viikkoliiga: jokainen viikko maanantaista sunnuntaihin on oma kautensa. Päivien kokonaispisteet lasketaan yhteen, ja väliin jäänyt päivä on 0. Kausi päättyy sunnuntaina ${closes}, ja maanantaina kaikki aloittavat nollasta.`,
     "• Daily Mättö -sijoitukset näkyvät leaderboardilla, mutta eivät vaikuta päivän overall-pisteisiin.",
     "",
     "<b>Komennot</b>",
@@ -664,6 +679,7 @@ export function renderHelp(opts: { closeTime: string; timeZone: string; linked: 
     "/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro] (tai /tulokset) – pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "/me – omat tilastosi",
     "/leaderboard – kaikkien aikojen tilanne",
+    "/viikko (tai /liiga) – viikkoliigan tilanne",
     "/dashboard (tai /tilastot) – linkki tilastodashboardiin ja sen viimeisin päivitysaika",
     "/regressio – hajonta-analyysi: ilman nimeä kärjestä, nimen kanssa siitä pelaajasta, tai vastauksena viestiin sen tuloksesta",
     "/name Uusi nimi (tai /nimi) – vaihda nimesi tauluun, palkintopalleille ja tilastoihin. /name reset palauttaa Telegram-nimen",

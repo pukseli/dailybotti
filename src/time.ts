@@ -59,6 +59,13 @@ export function weekMonday(day: string): string {
   return addDays(day, offset);
 }
 
+/** ISO-8601 week number (1–53) of `day`: weeks start on Monday, and week 1 holds the year's first Thursday. */
+export function isoWeek(day: string): number {
+  const thursday = addDays(weekMonday(day), 3);
+  const jan1 = `${thursday.slice(0, 4)}-01-01`;
+  return Math.floor(daysBetween(jan1, thursday) / 7) + 1;
+}
+
 /** Returns ISO-8601 date string ("YYYY-MM-DD"). */
 export function dayLabel(day: string): string {
   return day;
