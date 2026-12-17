@@ -573,8 +573,22 @@ async function tulosCommand(ctx: Ctx, msg: Message, caller: User, text: string):
   await reply(ctx, msg, renderPlayerDayResults({ playerName: target.name, day, results: dayResults, gameFilter }));
 }
 
-async function huippuCommand(ctx: Ctx, msg: Message, text: string): Promise<void> {
-  const players = await allPlayers(ctx.db);
+/** Parses optional `[pelaaja] [peli|overall]` arguments in any order for ranking summary commands. */
+async function parsePlayerCategoryQuery(
+  db: D1Database,
+  text: string,
+  commandName: string,
+): Promise<
+  | {
+      ok: true;
+      names: Map<number, string>;
+      categoryFilter: BestCategoryFilter | null;
+      targetPlayerId: number | null;
+      targetPlayerName: string | null;
+    }
+  | { ok: false; error: string }
+> {
+  const players = await allPlayers(db);
   const names = displayNames(players);
 
   const rawArg = text
@@ -613,18 +627,26 @@ async function huippuCommand(ctx: Ctx, msg: Message, text: string): Promise<void
         p.first_name.toLowerCase() === cleanPlayer ||
         (names.get(p.id) && names.get(p.id)!.toLowerCase() === cleanPlayer),
     );
-    if (match) {
-      targetPlayerId = match.id;
-      targetPlayerName = names.get(match.id) ?? match.first_name;
-    } else {
-      await reply(
-        ctx,
-        msg,
-        `Pelaajaa tai peliä "${escapeHtml(playerArg)}" ei löytynyt. Käyttö: <code>/huippu [pelaaja] [peli]</code>`,
-      );
-      return;
+    if (!match) {
+      return {
+        ok: false,
+        error: `Pelaajaa tai peliä "${escapeHtml(playerArg)}" ei löytynyt. Käyttö: <code>${commandName} [pelaaja] [peli]</code>`,
+      };
     }
+    targetPlayerId = match.id;
+    targetPlayerName = names.get(match.id) ?? match.first_name;
   }
+
+  return { ok: true, names, categoryFilter, targetPlayerId, targetPlayerName };
+}
+
+async function huippuCommand(ctx: Ctx, msg: Message, text: string): Promise<void> {
+  const parsed = await parsePlayerCategoryQuery(ctx.db, text, "/huippu");
+  if (!parsed.ok) {
+    await reply(ctx, msg, parsed.error);
+    return;
+  }
+  const { names, categoryFilter, targetPlayerId, targetPlayerName } = parsed;
 
   const hidden = (await openDays(ctx.db)).filter((day) => !dayIsClosed(ctx, day));
   const [bestResults, bestOverall] = await Promise.all([
@@ -761,39 +783,19 @@ async function goatCommand(ctx: Ctx, msg: Message, text: string): Promise<void> 
   );
 }
 
-async function pohjatCommand(ctx: Ctx, msg: Message, caller: User, text: string): Promise<void> {
-  const players = await allPlayers(ctx.db);
-  const names = displayNames(players);
-
-  const rawArg = text.replace(/^\/[a-zA-Z0-9_]+(@[a-zA-Z0-9_]+)?\s*/i, "").trim();
-  let targetPlayerId: number | null = null;
-  let targetPlayerName: string | null = null;
-
-  if (rawArg) {
-    const cleanArg = rawArg.replace(/^@/, "").trim().toLowerCase();
-    const match = players.find(
-      (p) =>
-        (p.username && p.username.toLowerCase() === cleanArg) ||
-        (p.display_name && p.display_name.trim().toLowerCase() === cleanArg) ||
-        p.first_name.toLowerCase() === cleanArg ||
-        (names.get(p.id) && names.get(p.id)!.toLowerCase() === cleanArg),
-    );
-    if (match) {
-      targetPlayerId = match.id;
-      targetPlayerName = names.get(match.id) ?? match.first_name;
-    } else {
-      await reply(
-        ctx,
-        msg,
-        `Pelaajaa "${escapeHtml(rawArg)}" ei löytynyt. Käyttö: <code>/pohjat [pelaaja]</code>`,
-      );
-      return;
-    }
+async function pohjaCommand(ctx: Ctx, msg: Message, text: string): Promise<void> {
+  const parsed = await parsePlayerCategoryQuery(ctx.db, text, "/pohja");
+  if (!parsed.ok) {
+    await reply(ctx, msg, parsed.error);
+    return;
   }
+  const { names, categoryFilter, targetPlayerId, targetPlayerName } = parsed;
 
   const hidden = (await openDays(ctx.db)).filter((day) => !dayIsClosed(ctx, day));
-  const worstResults = await worstResultsByGame(ctx.db, hidden);
-  const worstOverall = await worstOverallByPlayer(ctx.db);
+  const [worstResults, worstOverall] = await Promise.all([
+    worstResultsByGame(ctx.db, hidden),
+    worstOverallByPlayer(ctx.db),
+  ]);
 
   if (targetPlayerId !== null && targetPlayerName !== null) {
     const playerResults = worstResults.filter((r) => r.player_id === targetPlayerId);
@@ -805,6 +807,7 @@ async function pohjatCommand(ctx: Ctx, msg: Message, caller: User, text: string)
         playerName: targetPlayerName,
         results: playerResults,
         overall: playerOverall,
+        categoryFilter,
       }),
     );
     return;
@@ -817,6 +820,7 @@ async function pohjatCommand(ctx: Ctx, msg: Message, caller: User, text: string)
       worstResults,
       worstOverall,
       names,
+      categoryFilter,
     }),
   );
 }
@@ -865,11 +869,12 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "goat":
       await goatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
+    case "pohja":
     case "pohjat":
     case "pohjanoteeraus":
     case "jumbo":
     case "shame":
-      await pohjatCommand(ctx, msg, user, msg.text ?? msg.caption ?? "");
+      await pohjaCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "regressio":
       await regressioAction(ctx, msg, user, msg.text ?? msg.caption ?? "");
@@ -1004,13 +1009,12 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
     case "goat":
       await goatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
+    case "pohja":
     case "pohjat":
     case "pohjanoteeraus":
     case "jumbo":
     case "shame":
-      if (msg.from && !msg.sender_chat) {
-        await pohjatCommand(ctx, msg, msg.from, msg.text ?? msg.caption ?? "");
-      }
+      await pohjaCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "regressio":
       if (msg.from && !msg.sender_chat) {

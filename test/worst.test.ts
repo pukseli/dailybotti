@@ -12,9 +12,12 @@ import {
   ben,
   chris,
   dm,
+  eralyShare,
   inGroup,
+  krillionShare,
   makeCtx,
   resetDb,
+  sizeItUpShare,
 } from "./helpers";
 
 const FRI_NOON = "2026-10-23T09:00:00Z";
@@ -53,50 +56,143 @@ describe("shame scoring and rendering", () => {
     expect(text).toContain("Ei vielä tallennettuja tuloksia suljetuilta päiviltä.");
   });
 
-  it("renderWorstSummary formats games and overall section", () => {
+  it("renderWorstSummary formats games, ties, ISO dates, and category filters", () => {
     const names = new Map([
       [anna.id, "Anna"],
       [ben.id, "Ben"],
     ]);
+    const worstResults = [
+      { player_id: anna.id, game: "eraly" as const, day: "2026-10-20", puzzle: 5, score: 0, max_score: 700, submitted_at: "2026-10-20T10:00:00Z" },
+      { player_id: ben.id, game: "eraly" as const, day: "2026-10-21", puzzle: 6, score: 100, max_score: 700, submitted_at: "2026-10-21T10:00:00Z" },
+      { player_id: anna.id, game: "sizeitup" as const, day: "2026-10-20", puzzle: null, score: 45, max_score: 500, submitted_at: "2026-10-20T10:00:00Z" },
+    ];
+    const worstOverall = [
+      { player_id: anna.id, day: "2026-10-20", score: 25.4 },
+      { player_id: ben.id, day: "2026-10-21", score: 60.0 },
+    ];
+
     const text = renderWorstSummary({
-      worstResults: [
-        { player_id: anna.id, game: "eraly", day: "2026-10-20", puzzle: 5, score: 0, max_score: 700 },
-        { player_id: ben.id, game: "eraly", day: "2026-10-21", puzzle: 6, score: 100, max_score: 700 },
-        { player_id: anna.id, game: "sizeitup", day: "2026-10-20", puzzle: null, score: 45, max_score: 500 },
-      ],
-      worstOverall: [
-        { player_id: anna.id, day: "2026-10-20", score: 25.4 },
-        { player_id: ben.id, day: "2026-10-21", score: 60.0 },
-      ],
+      worstResults,
+      worstOverall,
       names,
     });
     expect(text).toContain("POHJANOTEERAUKSET · Hall of Shame");
     expect(text).toContain("<b>Eraly</b>");
-    expect(text).toContain("💩 Anna · 0/700");
-    expect(text).toContain("🪠 Ben · 100/700");
+    expect(text).toContain("💩 Anna · 0/700 (2026-10-20 #5)");
+    expect(text).toContain("🪠 Ben · 100/700 (2026-10-21 #6)");
     expect(text).toContain("<b>Size It Up</b>");
-    expect(text).toContain("💩 Anna · 45/500");
+    expect(text).toContain("💩 Anna · 45/500 (2026-10-20)");
     expect(text).toContain("🥄 <b>Overall (Mustin päivä)</b> (out of 300)");
-    expect(text).toContain("💩 Anna · 25.4");
-    expect(text).toContain("🪠 Ben · 60.0");
+    expect(text).toContain("💩 Anna · 25.4 (2026-10-20)");
+    expect(text).toContain("🪠 Ben · 60.0 (2026-10-21)");
+
+    const onlyEraly = renderWorstSummary({ worstResults, worstOverall, names, categoryFilter: "eraly" });
+    expect(onlyEraly).toContain("POHJANOTEERAUKSET · Eraly");
+    expect(onlyEraly).toContain("💩 Anna · 0/700");
+    expect(onlyEraly).not.toContain("Size It Up");
+    expect(onlyEraly).not.toContain("Overall");
+
+    const onlyOverall = renderWorstSummary({ worstResults, worstOverall, names, categoryFilter: "overall" });
+    expect(onlyOverall).toContain("POHJANOTEERAUKSET · Overall (Mustin päivä)");
+    expect(onlyOverall).toContain("💩 Anna · 25.4 (2026-10-20)");
+    expect(onlyOverall).not.toContain("Eraly");
   });
 
-  it("renderPlayerWorstStats renders a player disaster file", () => {
+  it("renderPlayerWorstStats renders all games, single game with rounds, overall, and empty states", () => {
+    const eralyResult = {
+      player_id: ben.id,
+      game: "eraly" as const,
+      day: "2026-10-21",
+      puzzle: 6,
+      score: 100,
+      max_score: 700,
+      submitted_at: "2026-10-21T10:00:00Z",
+      rounds_json: JSON.stringify(["🟥", "🟥", "🟧", "🟧", "🟥", "🟩", "🟥"]),
+      raw_text: eralyShare(6, 100, "🟥🟥🟧🟧🟥🟩🟥"),
+    };
+    const krillionResult = {
+      player_id: ben.id,
+      game: "krillion" as const,
+      day: "2026-10-20",
+      puzzle: 97,
+      score: 40,
+      max_score: 700,
+      submitted_at: "2026-10-20T10:00:00Z",
+      rounds_json: JSON.stringify(["⬛", "🫧", "🐟", "⬛", "⬛", "⬛", "⬛"]),
+      raw_text: krillionShare(97, 40),
+    };
+    const sizeResult = {
+      player_id: ben.id,
+      game: "sizeitup" as const,
+      day: "2026-10-19",
+      puzzle: null,
+      score: 120,
+      max_score: 500,
+      submitted_at: "2026-10-19T10:00:00Z",
+      rounds_json: JSON.stringify([24, 24, 24, 24, 24]),
+      raw_text: sizeItUpShare(120),
+    };
+    const overall = { player_id: ben.id, day: "2026-10-21", score: 60.0 };
+
     const text = renderPlayerWorstStats({
       playerName: "Ben",
-      results: [
-        { player_id: ben.id, game: "eraly", day: "2026-10-21", puzzle: 6, score: 100, max_score: 700 },
-      ],
-      overall: { player_id: ben.id, day: "2026-10-21", score: 60.0 },
+      results: [eralyResult],
+      overall,
     });
     expect(text).toContain("POHJANOTEERAUKSET · Ben");
-    expect(text).toContain("<b>Eraly</b>: 100/700");
+    expect(text).toContain("<b>Eraly</b>: 100/700 (2026-10-21 #6)");
     expect(text).toContain("<b>Krillion</b>: <i>ei tulosta</i>");
-    expect(text).toContain("🥄 <b>Mustin päivä (Overall)</b>: 60.0 / 300");
+    expect(text).toContain("🥄 <b>Mustin päivä (Overall)</b>: 60.0 / 300 (2026-10-21)");
+
+    const krillText = renderPlayerWorstStats({
+      playerName: "Ben",
+      results: [krillionResult],
+      categoryFilter: "krillion",
+    });
+    expect(krillText).toContain("POHJANOTEERAUS · Ben · Krillion");
+    expect(krillText).toContain("<b>Krillion #97</b> · 40/700 (2026-10-20)");
+    expect(krillText).toContain("1. ⬛ 0p");
+
+    const sizeText = renderPlayerWorstStats({
+      playerName: "Ben",
+      results: [sizeResult],
+      categoryFilter: "sizeitup",
+    });
+    expect(sizeText).toContain("POHJANOTEERAUS · Ben · Size It Up");
+    expect(sizeText).toContain("<b>Size It Up</b> · 120/500 (2026-10-19)");
+    expect(sizeText).toContain("1. 🟥⬜⬜⬜⬜ 24");
+
+    const eralyText = renderPlayerWorstStats({
+      playerName: "Ben",
+      results: [eralyResult],
+      categoryFilter: "eraly",
+    });
+    expect(eralyText).toContain("POHJANOTEERAUS · Ben · Eraly");
+    expect(eralyText).toContain("<b>Eraly #6</b> · 100/700 (2026-10-21)");
+    expect(eralyText).toContain("1. 🟥 10p");
+
+    const noRoundsText = renderPlayerWorstStats({
+      playerName: "Ben",
+      results: [{ ...eralyResult, rounds_json: null, raw_text: null }],
+      categoryFilter: "eraly",
+    });
+    expect(noRoundsText).toContain("<b>Eraly #6</b> · 100/700 (2026-10-21)");
+
+    const overallText = renderPlayerWorstStats({
+      playerName: "Ben",
+      results: [],
+      overall,
+      categoryFilter: "overall",
+    });
+    expect(overallText).toContain("POHJANOTEERAUS · Ben · Overall");
+    expect(overallText).toContain("🥄 <b>Mustin päivä (Overall)</b>: 60.0 / 300 (2026-10-21)");
+
+    const emptyText = renderPlayerWorstStats({ playerName: "Chris", results: [] });
+    expect(emptyText).toContain("Ei vielä tallennettuja tuloksia suljetuilta päiviltä.");
   });
 });
 
-describe("/pohjat bot command", () => {
+describe("/pohja bot command", () => {
   let tg: FakeTelegram;
 
   beforeEach(async () => {
@@ -109,28 +205,52 @@ describe("/pohjat bot command", () => {
       .run();
   });
 
-  it("handles /pohjat in group and private chat", async () => {
-    // Add player results and finalized day placements
+  it("handles /pohja with filters, player targets, argument order, round breakdowns, ties, and aliases", async () => {
     await env.DB.prepare(
       "INSERT INTO players (id, first_name, username, created_at) VALUES (?, 'Anna', 'anna', '2026-10-01'), (?, 'Ben', 'ben', '2026-10-01')",
     )
       .bind(anna.id, ben.id)
       .run();
 
+    // Anna: two tied Krillion worsts (40 on 2026-10-19 and 2026-10-21) -> should pick newest day (2026-10-21 #98)
     await insertResult(env.DB, {
       player_id: anna.id,
-      game: "eraly",
-      day: "2026-10-20",
-      puzzle: 5,
-      score: 10,
+      game: "krillion",
+      day: "2026-10-19",
+      puzzle: 96,
+      score: 40,
       max_score: 700,
+      submitted_at: "2026-10-19T10:00:00Z",
+      rounds_json: JSON.stringify(["🫧", "🐟", "⬛", "⬛", "⬛", "⬛", "⬛"]),
+      raw_text: krillionShare(96, 40),
+    });
+    await insertResult(env.DB, {
+      player_id: anna.id,
+      game: "krillion",
+      day: "2026-10-21",
+      puzzle: 98,
+      score: 40,
+      max_score: 700,
+      submitted_at: "2026-10-21T10:00:00Z",
+      rounds_json: JSON.stringify(["⬛", "⬛", "🫧", "🐟", "⬛", "⬛", "⬛"]),
+      raw_text: krillionShare(98, 40),
+    });
+    await insertResult(env.DB, {
+      player_id: anna.id,
+      game: "sizeitup",
+      day: "2026-10-20",
+      puzzle: null,
+      score: 150,
+      max_score: 500,
       submitted_at: "2026-10-20T10:00:00Z",
+      rounds_json: JSON.stringify([30, 30, 30, 30, 30]),
+      raw_text: sizeItUpShare(150),
     });
     await insertResult(env.DB, {
       player_id: ben.id,
-      game: "eraly",
+      game: "krillion",
       day: "2026-10-20",
-      puzzle: 5,
+      puzzle: 97,
       score: 250,
       max_score: 700,
       submitted_at: "2026-10-20T10:00:00Z",
@@ -146,40 +266,79 @@ describe("/pohjat bot command", () => {
       ["overall"],
     );
 
-    // Call /pohjat in group
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/pohjat"));
+    // 1. /pohja in group (everyone, all games + overall)
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/pohja"));
     const groupReply = tg.lastTextTo(GROUP);
     expect(groupReply).toContain("POHJANOTEERAUKSET · Hall of Shame");
-    expect(groupReply).toContain("💩 Anna · 10/700");
-    expect(groupReply).toContain("🪠 Ben · 250/700");
-    expect(groupReply).toContain("💩 Anna · 45.0");
-    expect(groupReply).toContain("🪠 Ben · 80.0");
+    expect(groupReply).toContain("💩 Anna · 40/700 (2026-10-21 #98)");
+    expect(groupReply).toContain("🪠 Ben · 250/700 (2026-10-20 #97)");
+    expect(groupReply).toContain("💩 Anna · 150/500 (2026-10-20)");
+    expect(groupReply).toContain("💩 Anna · 45.0 (2026-10-20)");
+    expect(groupReply).toContain("🪠 Ben · 80.0 (2026-10-20)");
 
-    // Call /pohjat in DM
+    // 2. /pohja in DM with game filter
     tg.clear();
-    await handleUpdate(makeCtx(tg, FRI_NOON), dm(ben, "/pohjat"));
-    expect(tg.lastTextTo(ben.id)).toContain("POHJANOTEERAUKSET · Hall of Shame");
+    await handleUpdate(makeCtx(tg, FRI_NOON), dm(ben, "/pohja krillion"));
+    const dmKrill = tg.lastTextTo(ben.id);
+    expect(dmKrill).toContain("POHJANOTEERAUKSET · Krillion");
+    expect(dmKrill).toContain("💩 Anna · 40/700 (2026-10-21 #98)");
+    expect(dmKrill).not.toContain("Size It Up");
 
-    // Target a specific player
+    // 3. /pohja size it up & /pohja overall
     tg.clear();
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohjat @anna"));
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/pohja size it up"));
+    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Size It Up");
+    expect(tg.lastTextTo(GROUP)).toContain("💩 Anna · 150/500 (2026-10-20)");
+
+    tg.clear();
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/pohja overall"));
+    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Overall (Mustin päivä)");
+    expect(tg.lastTextTo(GROUP)).toContain("💩 Anna · 45.0 (2026-10-20)");
+
+    // 4. /pohja @anna (single player, all games + overall)
+    tg.clear();
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja @anna"));
     const targetReply = tg.lastTextTo(GROUP);
     expect(targetReply).toContain("POHJANOTEERAUKSET · Anna");
-    expect(targetReply).toContain("<b>Eraly</b>: 10/700");
-    expect(targetReply).toContain("🥄 <b>Mustin päivä (Overall)</b>: 45.0 / 300");
+    expect(targetReply).toContain("<b>Krillion</b>: 40/700 (2026-10-21 #98)");
+    expect(targetReply).toContain("<b>Size It Up</b>: 150/500 (2026-10-20)");
+    expect(targetReply).toContain("🥄 <b>Mustin päivä (Overall)</b>: 45.0 / 300 (2026-10-20)");
 
-    // Aliases work
+    // 5. /pohja Anna krillion AND /pohja krillion Anna (order independent + round breakdown + tie picks 2026-10-21)
     tg.clear();
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/jumbo"));
-    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Hall of Shame");
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja Anna krillion"));
+    const annaKrill1 = tg.lastTextTo(GROUP);
+    expect(annaKrill1).toContain("POHJANOTEERAUS · Anna · Krillion");
+    expect(annaKrill1).toContain("<b>Krillion #98</b> · 40/700 (2026-10-21)");
+    expect(annaKrill1).toContain("⬛⬛🫧🐟⬛⬛⬛");
+    expect(annaKrill1).toContain("1. ⬛ 0p · 2. ⬛ 0p");
 
     tg.clear();
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/pohjanoteeraus"));
-    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Hall of Shame");
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja krillion Anna"));
+    expect(tg.lastTextTo(GROUP)).toBe(annaKrill1);
+
+    // 6. /pohja Anna size it up & /pohja Anna overall
+    tg.clear();
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja Anna size it up"));
+    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUS · Anna · Size It Up");
+    expect(tg.lastTextTo(GROUP)).toContain("1. 🟥🟥⬜⬜⬜ 30");
 
     tg.clear();
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, "/shame"));
-    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Hall of Shame");
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja Anna overall"));
+    expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUS · Anna · Overall");
+    expect(tg.lastTextTo(GROUP)).toContain("45.0 / 300 (2026-10-20)");
+
+    // 7. Unknown player/game error
+    tg.clear();
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja Tuntematon"));
+    expect(tg.lastTextTo(GROUP)).toContain('Pelaajaa tai peliä "Tuntematon" ei löytynyt. Käyttö: <code>/pohja [pelaaja] [peli]</code>');
+
+    // 8. Aliases and ! prefix
+    for (const cmd of ["/pohjat", "/pohjanoteeraus", "/jumbo", "/shame", "!pohja"]) {
+      tg.clear();
+      await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(anna, cmd));
+      expect(tg.lastTextTo(GROUP)).toContain("POHJANOTEERAUKSET · Hall of Shame");
+    }
   });
 
   it("does not leak results from today if today is still unfinalized/open", async () => {
@@ -202,11 +361,16 @@ describe("/pohjat bot command", () => {
     // Ensure day row is created and open (finalized_at is null)
     await env.DB.prepare("INSERT INTO days (day) VALUES ('2026-10-23')").run();
 
-    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohjat"));
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja"));
     const text = tg.lastTextTo(GROUP);
     // Since today is not finalized and not closed yet, 2026-10-23 result should not be leaked
     expect(text).not.toContain("0/700");
     expect(text).toContain("Ei vielä tallennettuja tuloksia suljetuilta päiviltä.");
+
+    tg.clear();
+    await handleUpdate(makeCtx(tg, FRI_NOON), inGroup(ben, "/pohja Anna eraly"));
+    expect(tg.lastTextTo(GROUP)).not.toContain("0/700");
+    expect(tg.lastTextTo(GROUP)).toContain("Ei vielä tallennettua tulosta pelistä Eraly suljetuilta päiviltä.");
   });
 });
 

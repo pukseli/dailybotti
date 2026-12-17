@@ -307,14 +307,7 @@ export async function statsForEveryone(db: D1Database): Promise<StatsRow[]> {
   return results;
 }
 
-export interface WorstResultRow {
-  player_id: number;
-  game: GameId;
-  day: string;
-  puzzle: number | null;
-  score: number;
-  max_score: number;
-}
+export type WorstResultRow = ResultRow;
 
 export interface WorstOverallRow {
   player_id: number;
@@ -328,13 +321,13 @@ export interface BestOverallRow {
   score: number;
 }
 
-export async function worstResultsByGame(db: D1Database, excludedDays: string[] = []): Promise<WorstResultRow[]> {
+export async function worstResultsByGame(db: D1Database, excludedDays: string[] = []): Promise<ResultRow[]> {
   const whereClause =
     excludedDays.length > 0 ? `WHERE day NOT IN (${excludedDays.map(() => "?").join(", ")})` : "";
   const query = `
-    SELECT player_id, game, day, puzzle, score, max_score
+    SELECT player_id, game, day, puzzle, score, max_score, submitted_at, rounds_json, raw_text
     FROM (
-      SELECT player_id, game, day, puzzle, score, max_score,
+      SELECT player_id, game, day, puzzle, score, max_score, submitted_at, rounds_json, raw_text,
              ROW_NUMBER() OVER (
                PARTITION BY player_id, game
                ORDER BY score ASC, day DESC
@@ -346,7 +339,7 @@ export async function worstResultsByGame(db: D1Database, excludedDays: string[] 
   `;
   const stmt = db.prepare(query);
   const bound = excludedDays.length > 0 ? stmt.bind(...excludedDays) : stmt;
-  const { results } = await bound.all<WorstResultRow>();
+  const { results } = await bound.all<ResultRow>();
   return results;
 }
 

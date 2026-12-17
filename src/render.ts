@@ -1,6 +1,6 @@
 // Message texts. Everything is sent with parse_mode HTML, so user-provided text goes through escapeHtml.
 
-import type { BestOverallRow, PlayerRow, ResultRow, StatsRow, VoteState, WorstOverallRow, WorstResultRow } from "./db";
+import type { BestOverallRow, PlayerRow, ResultRow, StatsRow, VoteState, WorstOverallRow } from "./db";
 import { ERALY_SYMBOL_POINTS, GAMES, KRILLION_SYMBOL_POINTS, gameById, gameTitle, parseRoundData, type Game, type GameId } from "./games";
 import type { BlowoutReport, RegressioReport } from "./regressio";
 import {
@@ -298,12 +298,59 @@ export function shamePlaceMark(rank: number): string {
   return SHAME_MARKS[rank - 1] ?? `${rank}.`;
 }
 
+function formatWorstGameRows(gameResults: ResultRow[], names: Map<number, string>): string[] {
+  const standings = shameRank(gameResults.map((r) => ({ playerId: r.player_id, value: r.score })));
+  return standings.map((s) => {
+    const r = gameResults.find((x) => x.player_id === s.playerId)!;
+    const puzzleInfo = r.puzzle !== null ? ` #${r.puzzle}` : "";
+    return `${shamePlaceMark(s.rank)} ${nameOf(names, s.playerId)} · ${r.score}/${r.max_score} (${dayLabel(r.day)}${puzzleInfo})`;
+  });
+}
+
+function formatWorstOverallRows(worstOverall: WorstOverallRow[], names: Map<number, string>): string[] {
+  const overallStandings = shameRank(worstOverall.map((o) => ({ playerId: o.player_id, value: o.score })));
+  return overallStandings.map((s) => {
+    const o = worstOverall.find((x) => x.player_id === s.playerId)!;
+    return `${shamePlaceMark(s.rank)} ${nameOf(names, s.playerId)} · ${o.score.toFixed(1)} (${dayLabel(o.day)})`;
+  });
+}
+
 export function renderWorstSummary(opts: {
-  worstResults: WorstResultRow[];
+  worstResults: ResultRow[];
   worstOverall: WorstOverallRow[];
   names: Map<number, string>;
+  categoryFilter?: BestCategoryFilter | null;
 }): string {
-  const { worstResults, worstOverall, names } = opts;
+  const { worstResults, worstOverall, names, categoryFilter } = opts;
+
+  if (categoryFilter === "overall") {
+    const lines = [
+      "🪠 <b>POHJANOTEERAUKSET · Overall (Mustin päivä)</b>",
+      "<i>Kunkin pelaajan kaikkien aikojen mustin päivä (out of 300)</i>",
+    ];
+    if (worstOverall.length === 0) {
+      lines.push("", "<i>Ei vielä tallennettuja tuloksia suljetuilta päiviltä.</i>");
+      return fit(lines);
+    }
+    lines.push("", ...formatWorstOverallRows(worstOverall, names));
+    return fit(lines);
+  }
+
+  if (categoryFilter) {
+    const game = gameById(categoryFilter)!;
+    const gameResults = worstResults.filter((r) => r.game === game.id);
+    const lines = [
+      `🪠 <b>POHJANOTEERAUKSET · ${escapeHtml(game.name)}</b>`,
+      "<i>Kunkin pelaajan synkimmät hetket ja historialliset rimanalitukset</i>",
+    ];
+    if (gameResults.length === 0) {
+      lines.push("", "<i>Ei vielä tallennettuja tuloksia suljetuilta päiviltä.</i>");
+      return fit(lines);
+    }
+    lines.push("", ...formatWorstGameRows(gameResults, names));
+    return fit(lines);
+  }
+
   const lines = [
     "🪠 <b>POHJANOTEERAUKSET · Hall of Shame</b>",
     "<i>Kunkin pelaajan synkimmät hetket ja historialliset rimanalitukset</i>",
@@ -319,13 +366,8 @@ export function renderWorstSummary(opts: {
     const gameResults = worstResults.filter((r) => r.game === game.id);
     if (gameResults.length === 0) {
       lines.push("<i>Ei tuloksia.</i>");
-      continue;
-    }
-    const standings = shameRank(gameResults.map((r) => ({ playerId: r.player_id, value: r.score })));
-    for (const s of standings) {
-      const r = gameResults.find((x) => x.player_id === s.playerId)!;
-      const puzzleInfo = r.puzzle ? ` #${r.puzzle}` : "";
-      lines.push(`${shamePlaceMark(s.rank)} ${nameOf(names, s.playerId)} · ${r.score}/${r.max_score} (${dayLabel(r.day)}${puzzleInfo})`);
+    } else {
+      lines.push(...formatWorstGameRows(gameResults, names));
     }
   }
 
@@ -333,11 +375,7 @@ export function renderWorstSummary(opts: {
   if (worstOverall.length === 0) {
     lines.push("<i>Ei vielä suljettuja päiviä.</i>");
   } else {
-    const overallStandings = shameRank(worstOverall.map((o) => ({ playerId: o.player_id, value: o.score })));
-    for (const s of overallStandings) {
-      const o = worstOverall.find((x) => x.player_id === s.playerId)!;
-      lines.push(`${shamePlaceMark(s.rank)} ${nameOf(names, s.playerId)} · ${o.score.toFixed(1)} (${dayLabel(o.day)})`);
-    }
+    lines.push(...formatWorstOverallRows(worstOverall, names));
   }
 
   return fit(lines);
@@ -345,10 +383,40 @@ export function renderWorstSummary(opts: {
 
 export function renderPlayerWorstStats(opts: {
   playerName: string;
-  results: WorstResultRow[];
+  results: ResultRow[];
   overall?: WorstOverallRow | null;
+  categoryFilter?: BestCategoryFilter | null;
 }): string {
-  const { playerName, results, overall } = opts;
+  const { playerName, results, overall, categoryFilter } = opts;
+
+  if (categoryFilter === "overall") {
+    const header = `🪠 <b>POHJANOTEERAUS · ${escapeHtml(playerName)} · Overall</b>`;
+    if (!overall) {
+      return `${header}\n\n<i>Ei vielä tallennettua kokonaistulosta suljetuilta päiviltä.</i>`;
+    }
+    return fit([
+      header,
+      "",
+      `🥄 <b>Mustin päivä (Overall)</b>: ${overall.score.toFixed(1)} / 300 (${dayLabel(overall.day)})`,
+    ]);
+  }
+
+  if (categoryFilter) {
+    const game = gameById(categoryFilter)!;
+    const header = `🪠 <b>POHJANOTEERAUS · ${escapeHtml(playerName)} · ${escapeHtml(game.name)}</b>`;
+    const res = results.find((r) => r.game === categoryFilter);
+    if (!res) {
+      return `${header}\n\n<i>Ei vielä tallennettua tulosta pelistä ${escapeHtml(game.name)} suljetuilta päiviltä.</i>`;
+    }
+    const title = res.puzzle !== null ? `${game.name} #${res.puzzle}` : gameTitle(game, res.day);
+    return fit([
+      header,
+      "",
+      `<b>${escapeHtml(title)}</b> · ${res.score}/${res.max_score} (${dayLabel(res.day)})`,
+      ...formatRoundLines(game, res),
+    ]);
+  }
+
   const lines = [
     `🪠 <b>POHJANOTEERAUKSET · ${escapeHtml(playerName)}</b>`,
     "<i>Pelaajan synkimmät hetket ja historialliset rimanalitukset</i>",
@@ -365,7 +433,7 @@ export function renderPlayerWorstStats(opts: {
     if (!r) {
       lines.push(`<b>${escapeHtml(game.name)}</b>: <i>ei tulosta</i>`);
     } else {
-      const puzzleInfo = r.puzzle ? ` #${r.puzzle}` : "";
+      const puzzleInfo = r.puzzle !== null ? ` #${r.puzzle}` : "";
       lines.push(`<b>${escapeHtml(game.name)}</b>: ${r.score}/${r.max_score} (${dayLabel(r.day)}${puzzleInfo})`);
     }
   }
@@ -938,6 +1006,7 @@ export function renderCommands(): string {
     "• <code>/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro]</code> (tai <code>/tulokset</code>) – Pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "• <code>/huippu [pelaaja] [peli]</code> (tai <code>/parhaat</code>, <code>/ennatys</code>) – Kaikkien aikojen parhaat tulokset (pelaaja + peli näyttää myös kierroserittelyn)",
     "• <code>/goat [pelaaja] [peli]</code> – Pelaajan teoreettinen huippurivi (paras mahdollinen yhdistetty päivä sekä kierroskohtaiset huippurivit)",
+    "• <code>/pohja [pelaaja] [peli]</code> (tai <code>/pohjat</code>, <code>/pohjanoteeraus</code>, <code>/jumbo</code>, <code>/shame</code>) – Huonoimmat tulokset (pelaaja + peli: kierrokset)",
     "• <code>/me</code> – Omat tilastot, mitalit, keskiarvot ja ennätykset",
     "• <code>/leaderboard</code> – Kaikkien aikojen tilanne ja lajivoitot",
     "• <code>/viikko</code> (tai <code>/liiga</code>) – Viikkoliigan tilanne: viikon pisteet, ero kärkeen ja jäljellä olevat päivät",
@@ -1024,6 +1093,7 @@ export function renderHelp(opts: { closeTime: string; timeZone: string; linked: 
     "/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro] (tai /tulokset) – pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "/huippu [pelaaja] [peli] – kaikkien aikojen parhaat tulokset (pelaaja + peli näyttää kierroserittelyn)",
     "/goat [pelaaja] [peli] – pelaajan teoreettinen huippurivi kaikista tuloksista",
+    "/pohja [pelaaja] [peli] – kaikkien aikojen huonoimmat tulokset (pelaaja + peli näyttää kierroserittelyn)",
     "/me – omat tilastosi",
     "/leaderboard – kaikkien aikojen tilanne",
     "/viikko (tai /liiga) – viikkoliigan tilanne",
