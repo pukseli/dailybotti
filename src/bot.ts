@@ -17,6 +17,7 @@ import {
   openDays,
   previousMinScoresBeforeDay,
   releaseFinalize,
+  resultsFiltered,
   resultsForDay,
   savePlacements,
   saveBoard,
@@ -85,10 +86,12 @@ import {
   renderBestSummary,
   renderBoard,
   renderCommands,
+  renderGoatSummary,
   renderHelp,
   renderLeaderboard,
   renderPlayerBestStats,
   renderPlayerDayResults,
+  renderPlayerGoat,
   renderPlayerStats,
   renderPlayerWorstStats,
   renderRegressio,
@@ -657,6 +660,107 @@ async function huippuCommand(ctx: Ctx, msg: Message, text: string): Promise<void
   );
 }
 
+async function goatCommand(ctx: Ctx, msg: Message, text: string): Promise<void> {
+  const players = await allPlayers(ctx.db);
+  const names = displayNames(players);
+
+  const rawArg = text
+    .replace(/^[/!][a-zA-Z0-9_-]+(?:@[a-zA-Z0-9_]+)?\s*/i, "")
+    .replace(/\bsize\s+it\s+up\b/gi, "sizeitup")
+    .trim();
+
+  const tokens = rawArg ? rawArg.split(/\s+/) : [];
+  let gameFilter: GameId | null = null;
+  const playerTokens: string[] = [];
+
+  for (const token of tokens) {
+    const matchedGame = matchGameArg(token);
+    if (matchedGame && !gameFilter) {
+      gameFilter = matchedGame;
+      continue;
+    }
+    playerTokens.push(token);
+  }
+
+  let targetPlayerId: number | null = null;
+  let targetPlayerName: string | null = null;
+
+  if (playerTokens.length > 0) {
+    const playerArg = playerTokens.join(" ");
+    const cleanPlayer = playerArg.replace(/^@/, "").trim().toLowerCase();
+    const match = players.find(
+      (p) =>
+        (p.username && p.username.toLowerCase() === cleanPlayer) ||
+        (p.display_name && p.display_name.trim().toLowerCase() === cleanPlayer) ||
+        p.first_name.toLowerCase() === cleanPlayer ||
+        (names.get(p.id) && names.get(p.id)!.toLowerCase() === cleanPlayer),
+    );
+    if (match) {
+      targetPlayerId = match.id;
+      targetPlayerName = names.get(match.id) ?? match.first_name;
+    } else {
+      await reply(
+        ctx,
+        msg,
+        `Pelaajaa tai peliä "${escapeHtml(playerArg)}" ei löytynyt. Käyttö: <code>/goat [pelaaja] [peli]</code>`,
+      );
+      return;
+    }
+  }
+
+  const hidden = (await openDays(ctx.db)).filter((day) => !dayIsClosed(ctx, day));
+
+  if (targetPlayerId !== null && targetPlayerName !== null) {
+    const [bestResults, allPlayerResults] = await Promise.all([
+      bestResultsByGame(ctx.db, hidden),
+      resultsFiltered(ctx.db, {
+        playerId: targetPlayerId,
+        game: gameFilter ?? undefined,
+        excludedDays: hidden,
+      }),
+    ]);
+    await reply(
+      ctx,
+      msg,
+      renderPlayerGoat({
+        playerName: targetPlayerName,
+        bestPerGame: bestResults.filter((r) => r.player_id === targetPlayerId),
+        allPlayerResults,
+        gameFilter,
+      }),
+    );
+    return;
+  }
+
+  if (gameFilter) {
+    const gameResults = await resultsFiltered(ctx.db, {
+      game: gameFilter,
+      excludedDays: hidden,
+    });
+    await reply(
+      ctx,
+      msg,
+      renderGoatSummary({
+        bestResults: [],
+        gameResults,
+        names,
+        gameFilter,
+      }),
+    );
+    return;
+  }
+
+  const bestResults = await bestResultsByGame(ctx.db, hidden);
+  await reply(
+    ctx,
+    msg,
+    renderGoatSummary({
+      bestResults,
+      names,
+    }),
+  );
+}
+
 async function pohjatCommand(ctx: Ctx, msg: Message, caller: User, text: string): Promise<void> {
   const players = await allPlayers(ctx.db);
   const names = displayNames(players);
@@ -757,6 +861,9 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "ennatykset":
     case "parhaat":
       await huippuCommand(ctx, msg, msg.text ?? msg.caption ?? "");
+      return;
+    case "goat":
+      await goatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "pohjat":
     case "pohjanoteeraus":
@@ -893,6 +1000,9 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
     case "ennatykset":
     case "parhaat":
       await huippuCommand(ctx, msg, msg.text ?? msg.caption ?? "");
+      return;
+    case "goat":
+      await goatCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "pohjat":
     case "pohjanoteeraus":

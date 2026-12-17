@@ -3,7 +3,16 @@
 import type { BestOverallRow, PlayerRow, ResultRow, StatsRow, VoteState, WorstOverallRow, WorstResultRow } from "./db";
 import { ERALY_SYMBOL_POINTS, GAMES, KRILLION_SYMBOL_POINTS, gameById, gameTitle, parseRoundData, type Game, type GameId } from "./games";
 import type { BlowoutReport, RegressioReport } from "./regressio";
-import { MEDALS, placeMark, rank, shameRank, type Category, type Standing } from "./scoring";
+import {
+  MEDALS,
+  computeTheoreticalGameRow,
+  overallValue,
+  placeMark,
+  rank,
+  shameRank,
+  type Category,
+  type Standing,
+} from "./scoring";
 import type { InlineKeyboardMarkup } from "./telegram";
 import { dayLabel, localParts } from "./time";
 
@@ -674,9 +683,7 @@ function formatRoundLines(game: Game, res: ResultRow): string[] {
     } else if (storedRounds && storedRounds.length > 0) {
       storedRounds.forEach((val, idx) => {
         const num = Number(val);
-        const reds = Math.max(0, Math.min(5, Math.round(num / 20)));
-        const bar = "🟥".repeat(reds) + "⬜".repeat(5 - reds);
-        lines.push(`${idx + 1}. ${bar} ${num}`);
+        lines.push(`${idx + 1}. ${sizeItUpBar(num)} ${num}`);
       });
     }
   } else if (game.id === "eraly") {
@@ -739,6 +746,188 @@ export function renderPlayerDayResults(opts: {
   return fit(lines);
 }
 
+function sizeItUpBar(score: number): string {
+  const reds = Math.max(0, Math.min(5, Math.round(score / 20)));
+  return "🟥".repeat(reds) + "⬜".repeat(5 - reds);
+}
+
+const SHORT_GAME_LABELS: Record<GameId, string> = {
+  eraly: "E",
+  krillion: "K",
+  sizeitup: "S",
+};
+
+export function renderPlayerGoat(opts: {
+  playerName: string;
+  bestPerGame: ResultRow[];
+  allPlayerResults: ResultRow[];
+  gameFilter?: GameId | null;
+}): string {
+  const { playerName, bestPerGame, allPlayerResults, gameFilter } = opts;
+
+  if (gameFilter) {
+    const game = gameById(gameFilter)!;
+    const lines = [
+      `🐐 <b>GOAT · ${escapeHtml(playerName)} · ${escapeHtml(game.name)}</b>`,
+      "<i>Teoreettinen paras kierrosrivi kaikista tuloksista</i>",
+    ];
+    const row = computeTheoreticalGameRow(gameFilter, allPlayerResults);
+    if (!row) {
+      const best = bestPerGame.find((r) => r.game === gameFilter);
+      if (best) {
+        const puzzleInfo = best.puzzle !== null ? ` #${best.puzzle}` : "";
+        lines.push(
+          "",
+          `<b>Paras yksittäinen tulos</b>: ${best.score}/${best.max_score} (${dayLabel(best.day)}${puzzleInfo})`,
+          "<i>Kierrostietoja ei ole vielä tallessa tälle pelille.</i>",
+        );
+      } else {
+        lines.push("", `<i>Ei vielä tallennettuja tuloksia pelistä ${escapeHtml(game.name)} suljetuilta päiviltä.</i>`);
+      }
+      return fit(lines);
+    }
+
+    lines.push("", `<b>${escapeHtml(game.name)}</b> · <b>${row.total}/${row.maxScore}</b> <i>(${row.sourceResultsCount} pelistä)</i>`);
+    if (gameFilter === "sizeitup") {
+      for (const r of row.rounds) {
+        const puzzleInfo = r.puzzle !== null ? ` #${r.puzzle}` : "";
+        lines.push(`${r.round}. ${sizeItUpBar(r.points)} ${r.points} (${dayLabel(r.day)}${puzzleInfo})`);
+      }
+    } else {
+      lines.push(escapeHtml(row.rounds.map((r) => r.symbol ?? "").join("")));
+      for (const r of row.rounds) {
+        const puzzleInfo = r.puzzle !== null ? ` #${r.puzzle}` : "";
+        lines.push(`${r.round}. ${escapeHtml(r.symbol ?? "")} ${r.points}p (${dayLabel(r.day)}${puzzleInfo})`);
+      }
+    }
+    return fit(lines);
+  }
+
+  const lines = [
+    `🐐 <b>GOAT · ${escapeHtml(playerName)}</b>`,
+    "<i>Teoreettinen huippurivi kaikista tuloksista</i>",
+  ];
+
+  if (bestPerGame.length === 0) {
+    lines.push("", "<i>Ei vielä tallennettuja tuloksia suljetuilta päiviltä.</i>");
+    return fit(lines);
+  }
+
+  const maxDayScore = overallValue(
+    bestPerGame.map((r) => ({
+      playerId: r.player_id,
+      game: r.game,
+      score: r.score,
+      maxScore: r.max_score,
+    })),
+  );
+
+  lines.push("", `🏆 <b>Teoreettinen maksimipäivä</b>: <b>${maxDayScore.toFixed(1)} / ${GAMES.length * 100}</b>`);
+  for (const game of GAMES) {
+    const r = bestPerGame.find((x) => x.game === game.id);
+    if (!r) {
+      lines.push(`• ${escapeHtml(game.name)}: <i>ei tulosta</i>`);
+    } else {
+      const puzzleInfo = r.puzzle !== null ? ` #${r.puzzle}` : "";
+      lines.push(`• ${escapeHtml(game.name)}: ${r.score}/${r.max_score} (${dayLabel(r.day)}${puzzleInfo})`);
+    }
+  }
+
+  lines.push("", "✨ <b>Teoreettiset kierrosrivit</b> <i>(kunkin kierroksen paras tulos)</i>");
+  for (const game of GAMES) {
+    const row = computeTheoreticalGameRow(game.id, allPlayerResults);
+    if (!row) {
+      lines.push(`<b>${escapeHtml(game.name)}</b>: <i>ei kierrostietoja tallessa</i>`);
+      continue;
+    }
+    lines.push("", `<b>${escapeHtml(game.name)}</b> · ${row.total}/${row.maxScore}`);
+    if (game.id === "sizeitup") {
+      for (const r of row.rounds) {
+        lines.push(`${r.round}. ${sizeItUpBar(r.points)} ${r.points} (${dayLabel(r.day)})`);
+      }
+    } else {
+      lines.push(escapeHtml(row.rounds.map((r) => r.symbol ?? "").join("")));
+      lines.push(row.rounds.map((r) => `${r.round}. ${escapeHtml(r.symbol ?? "")} ${r.points}p`).join(" · "));
+    }
+  }
+
+  return fit(lines);
+}
+
+export function renderGoatSummary(opts: {
+  bestResults: ResultRow[];
+  gameResults?: ResultRow[];
+  names: Map<number, string>;
+  gameFilter?: GameId | null;
+}): string {
+  const { bestResults, gameResults, names, gameFilter } = opts;
+
+  if (gameFilter) {
+    const game = gameById(gameFilter)!;
+    const lines = [
+      `🐐 <b>GOAT · ${escapeHtml(game.name)}</b>`,
+      "<i>Teoreettinen paras kierrosrivi pelaajittain</i>",
+    ];
+    const byPlayer = new Map<number, ResultRow[]>();
+    for (const r of gameResults ?? []) {
+      byPlayer.set(r.player_id, [...(byPlayer.get(r.player_id) ?? []), r]);
+    }
+    const rowsByPlayer = new Map<number, NonNullable<ReturnType<typeof computeTheoreticalGameRow>>>();
+    for (const [playerId, rows] of byPlayer) {
+      const computed = computeTheoreticalGameRow(gameFilter, rows);
+      if (computed) rowsByPlayer.set(playerId, computed);
+    }
+    if (rowsByPlayer.size === 0) {
+      lines.push("", "<i>Ei vielä kierrostietoja suljetuilta päiviltä.</i>");
+      return fit(lines);
+    }
+    lines.push("");
+    const standings = rank([...rowsByPlayer].map(([playerId, row]) => ({ playerId, value: row.total })));
+    for (const s of standings) {
+      const row = rowsByPlayer.get(s.playerId)!;
+      if (gameFilter === "sizeitup") {
+        lines.push(`${placeMark(s.rank)} ${nameOf(names, s.playerId)} · ${row.total}/${row.maxScore} (${row.rounds.map((r) => r.points).join("·")})`);
+      } else {
+        lines.push(`${placeMark(s.rank)} ${nameOf(names, s.playerId)} · ${row.total}/${row.maxScore} · ${escapeHtml(row.rounds.map((r) => r.symbol ?? "").join(""))}`);
+      }
+    }
+    return fit(lines);
+  }
+
+  const lines = [
+    "🐐 <b>GOAT · Teoreettinen maksimipäivä</b>",
+    "<i>Kunkin pelaajan parhaat pelit yhdistettynä (out of 300)</i>",
+  ];
+  const byPlayer = new Map<number, ResultRow[]>();
+  for (const r of bestResults) {
+    byPlayer.set(r.player_id, [...(byPlayer.get(r.player_id) ?? []), r]);
+  }
+  if (byPlayer.size === 0) {
+    lines.push("", "<i>Ei vielä tallennettuja tuloksia suljetuilta päiviltä.</i>");
+    return fit(lines);
+  }
+  lines.push("");
+  const standings = rank(
+    [...byPlayer].map(([playerId, rows]) => ({
+      playerId,
+      value: overallValue(
+        rows.map((r) => ({ playerId: r.player_id, game: r.game, score: r.score, maxScore: r.max_score })),
+      ),
+    })),
+  );
+  for (const s of standings) {
+    const rows = byPlayer.get(s.playerId)!;
+    const breakdown = GAMES.map((g) => {
+      const r = rows.find((x) => x.game === g.id);
+      return r ? `${SHORT_GAME_LABELS[g.id]} ${r.score}` : null;
+    })
+      .filter((x): x is string => x !== null)
+      .join(" · ");
+    lines.push(`${placeMark(s.rank)} ${nameOf(names, s.playerId)} · <b>${s.value.toFixed(1)}</b> (${breakdown})`);
+  }
+  return fit(lines);
+}
+
 /** !help (and /komennot): lists all available commands and their usage. */
 export function renderCommands(): string {
   const lines = [
@@ -748,6 +937,7 @@ export function renderCommands(): string {
     "• <code>/today</code> – Päivän pelitaulu (ryhmässä siirtää taulun keskustelun alareunaan)",
     "• <code>/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro]</code> (tai <code>/tulokset</code>) – Pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "• <code>/huippu [pelaaja] [peli]</code> (tai <code>/parhaat</code>, <code>/ennatys</code>) – Kaikkien aikojen parhaat tulokset (pelaaja + peli näyttää myös kierroserittelyn)",
+    "• <code>/goat [pelaaja] [peli]</code> – Pelaajan teoreettinen huippurivi (paras mahdollinen yhdistetty päivä sekä kierroskohtaiset huippurivit)",
     "• <code>/me</code> – Omat tilastot, mitalit, keskiarvot ja ennätykset",
     "• <code>/leaderboard</code> – Kaikkien aikojen tilanne ja lajivoitot",
     "• <code>/viikko</code> (tai <code>/liiga</code>) – Viikkoliigan tilanne: viikon pisteet, ero kärkeen ja jäljellä olevat päivät",
@@ -833,6 +1023,7 @@ export function renderHelp(opts: { closeTime: string; timeZone: string; linked: 
     "/today – päivän taulu",
     "/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro] (tai /tulokset) – pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
     "/huippu [pelaaja] [peli] – kaikkien aikojen parhaat tulokset (pelaaja + peli näyttää kierroserittelyn)",
+    "/goat [pelaaja] [peli] – pelaajan teoreettinen huippurivi kaikista tuloksista",
     "/me – omat tilastosi",
     "/leaderboard – kaikkien aikojen tilanne",
     "/viikko (tai /liiga) – viikkoliigan tilanne",

@@ -153,6 +153,32 @@ export async function allResultsForPlayer(db: D1Database, playerId: number): Pro
   return results;
 }
 
+export async function resultsFiltered(
+  db: D1Database,
+  opts: { playerId?: number; game?: GameId; excludedDays?: string[] },
+): Promise<ResultRow[]> {
+  const conditions: string[] = [];
+  const params: (string | number)[] = [];
+  if (opts.playerId !== undefined) {
+    conditions.push("player_id = ?");
+    params.push(opts.playerId);
+  }
+  if (opts.game !== undefined) {
+    conditions.push("game = ?");
+    params.push(opts.game);
+  }
+  if (opts.excludedDays && opts.excludedDays.length > 0) {
+    conditions.push(`day NOT IN (${opts.excludedDays.map(() => "?").join(", ")})`);
+    params.push(...opts.excludedDays);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { results } = await db
+    .prepare(`SELECT * FROM results ${whereClause} ORDER BY day ASC, submitted_at ASC`)
+    .bind(...params)
+    .all<ResultRow>();
+  return results;
+}
+
 export async function latestDayWithResults(db: D1Database, beforeDay?: string): Promise<string | null> {
   const row = beforeDay
     ? await db.prepare("SELECT MAX(day) AS day FROM results WHERE day < ?").bind(beforeDay).first<{ day: string | null }>()

@@ -1,4 +1,11 @@
-import { GAMES, type GameId } from "./games";
+import {
+  ERALY_SYMBOL_POINTS,
+  GAMES,
+  KRILLION_SYMBOL_POINTS,
+  gameById,
+  parseRoundData,
+  type GameId,
+} from "./games";
 
 export interface DayResult {
   playerId: number;
@@ -58,4 +65,121 @@ export const MEDALS = ["🥇", "🥈", "🥉"] as const;
 
 export function placeMark(rank: number): string {
   return MEDALS[rank - 1] ?? `${rank}.`;
+}
+
+export interface TheoreticalRound {
+  round: number;
+  points: number;
+  symbol?: string;
+  day: string;
+  puzzle: number | null;
+}
+
+export interface TheoreticalGameRow {
+  game: GameId;
+  total: number;
+  maxScore: number;
+  expectedRounds: number;
+  rounds: TheoreticalRound[];
+  sourceResultsCount: number;
+}
+
+export const EXPECTED_ROUNDS: Record<GameId, number> = {
+  eraly: 7,
+  krillion: 7,
+  sizeitup: 5,
+};
+
+type RoundResultInput = {
+  game: GameId;
+  day: string;
+  puzzle: number | null;
+  rounds_json?: string | null;
+  raw_text?: string | null;
+};
+
+function extractRounds(game: GameId, r: RoundResultInput): (number | string)[] | null {
+  if (r.rounds_json) {
+    try {
+      const parsed = JSON.parse(r.rounds_json);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {
+      // fall through to raw_text
+    }
+  }
+  if (r.raw_text) {
+    return parseRoundData(r.raw_text, game).rounds;
+  }
+  return null;
+}
+
+/**
+ * Computes a player's theoretical best row for a game by picking their all-time
+ * highest score in each round slot across all provided results.
+ */
+export function computeTheoreticalGameRow(
+  game: GameId,
+  results: ReadonlyArray<RoundResultInput>,
+): TheoreticalGameRow | null {
+  const expectedRounds = EXPECTED_ROUNDS[game];
+  const bestSlots = new Map<number, TheoreticalRound>();
+  let sourceResultsCount = 0;
+
+  for (const r of results) {
+    if (r.game !== game) continue;
+    const rawRounds = extractRounds(game, r);
+    if (!rawRounds || rawRounds.length === 0) continue;
+
+    let usedThisResult = false;
+    const limit = Math.min(rawRounds.length, expectedRounds);
+    for (let i = 0; i < limit; i++) {
+      const val = rawRounds[i];
+      let points: number | undefined;
+      let symbol: string | undefined;
+
+      if (game === "sizeitup") {
+        const num = typeof val === "number" ? val : Number(String(val).replace(",", "."));
+        if (!Number.isFinite(num) || num < 0 || num > 100) continue;
+        points = num;
+      } else {
+        const rawSym = String(val).trim();
+        const normalizedSym = rawSym.replace(/\uFE0F/g, "");
+        const table = game === "eraly" ? ERALY_SYMBOL_POINTS : KRILLION_SYMBOL_POINTS;
+        const pts = table[rawSym] ?? table[normalizedSym];
+        if (pts === undefined) continue;
+        points = pts;
+        symbol = rawSym in table ? rawSym : normalizedSym;
+      }
+
+      usedThisResult = true;
+      const existing = bestSlots.get(i);
+      if (!existing || points > existing.points || (points === existing.points && r.day > existing.day)) {
+        bestSlots.set(i, {
+          round: i + 1,
+          points,
+          ...(symbol !== undefined ? { symbol } : {}),
+          day: r.day,
+          puzzle: r.puzzle,
+        });
+      }
+    }
+
+    if (usedThisResult) sourceResultsCount++;
+  }
+
+  if (bestSlots.size === 0) return null;
+
+  const rounds = [...bestSlots.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, round]) => round);
+  const total = rounds.reduce((sum, r) => sum + r.points, 0);
+
+  return {
+    game,
+    total,
+    maxScore: gameById(game)!.max,
+    expectedRounds,
+    rounds,
+    sourceResultsCount,
+  };
 }
