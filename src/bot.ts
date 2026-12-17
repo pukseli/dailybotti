@@ -1,6 +1,8 @@
 import {
   allPlayers,
   allResultsForPlayer,
+  bestOverallByPlayer,
+  bestResultsByGame,
   claimBoardPost,
   claimFinalize,
   clearBoard,
@@ -80,10 +82,12 @@ import {
   closeLabel,
   displayNames,
   escapeHtml,
+  renderBestSummary,
   renderBoard,
   renderCommands,
   renderHelp,
   renderLeaderboard,
+  renderPlayerBestStats,
   renderPlayerDayResults,
   renderPlayerStats,
   renderPlayerWorstStats,
@@ -93,6 +97,7 @@ import {
   renderDashboard,
   renderVoteMessage,
   renderWorstSummary,
+  type BestCategoryFilter,
   type NewWorstScoreAlert,
 } from "./render";
 import { dayStandings, overallValue, type DayResult } from "./scoring";
@@ -565,6 +570,93 @@ async function tulosCommand(ctx: Ctx, msg: Message, caller: User, text: string):
   await reply(ctx, msg, renderPlayerDayResults({ playerName: target.name, day, results: dayResults, gameFilter }));
 }
 
+async function huippuCommand(ctx: Ctx, msg: Message, text: string): Promise<void> {
+  const players = await allPlayers(ctx.db);
+  const names = displayNames(players);
+
+  const rawArg = text
+    .replace(/^[/!][a-zA-Z0-9_-]+(?:@[a-zA-Z0-9_]+)?\s*/i, "")
+    .replace(/\bsize\s+it\s+up\b/gi, "sizeitup")
+    .trim();
+
+  const tokens = rawArg ? rawArg.split(/\s+/) : [];
+  let categoryFilter: BestCategoryFilter | null = null;
+  const playerTokens: string[] = [];
+
+  for (const token of tokens) {
+    const matchedGame = matchGameArg(token);
+    if (matchedGame && !categoryFilter) {
+      categoryFilter = matchedGame;
+      continue;
+    }
+    const lower = token.toLowerCase();
+    if ((lower === "overall" || lower === "kokonais" || lower === "yhteis") && !categoryFilter) {
+      categoryFilter = "overall";
+      continue;
+    }
+    playerTokens.push(token);
+  }
+
+  let targetPlayerId: number | null = null;
+  let targetPlayerName: string | null = null;
+
+  if (playerTokens.length > 0) {
+    const playerArg = playerTokens.join(" ");
+    const cleanPlayer = playerArg.replace(/^@/, "").trim().toLowerCase();
+    const match = players.find(
+      (p) =>
+        (p.username && p.username.toLowerCase() === cleanPlayer) ||
+        (p.display_name && p.display_name.trim().toLowerCase() === cleanPlayer) ||
+        p.first_name.toLowerCase() === cleanPlayer ||
+        (names.get(p.id) && names.get(p.id)!.toLowerCase() === cleanPlayer),
+    );
+    if (match) {
+      targetPlayerId = match.id;
+      targetPlayerName = names.get(match.id) ?? match.first_name;
+    } else {
+      await reply(
+        ctx,
+        msg,
+        `Pelaajaa tai peliä "${escapeHtml(playerArg)}" ei löytynyt. Käyttö: <code>/huippu [pelaaja] [peli]</code>`,
+      );
+      return;
+    }
+  }
+
+  const hidden = (await openDays(ctx.db)).filter((day) => !dayIsClosed(ctx, day));
+  const [bestResults, bestOverall] = await Promise.all([
+    bestResultsByGame(ctx.db, hidden),
+    bestOverallByPlayer(ctx.db),
+  ]);
+
+  if (targetPlayerId !== null && targetPlayerName !== null) {
+    const playerResults = bestResults.filter((r) => r.player_id === targetPlayerId);
+    const playerOverall = bestOverall.find((o) => o.player_id === targetPlayerId);
+    await reply(
+      ctx,
+      msg,
+      renderPlayerBestStats({
+        playerName: targetPlayerName,
+        results: playerResults,
+        overall: playerOverall,
+        categoryFilter,
+      }),
+    );
+    return;
+  }
+
+  await reply(
+    ctx,
+    msg,
+    renderBestSummary({
+      bestResults,
+      bestOverall,
+      names,
+      categoryFilter,
+    }),
+  );
+}
+
 async function pohjatCommand(ctx: Ctx, msg: Message, caller: User, text: string): Promise<void> {
   const players = await allPlayers(ctx.db);
   const names = displayNames(players);
@@ -658,6 +750,13 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "dashboard":
     case "tilastot":
       await reply(ctx, msg, renderDashboard({ updatedAt: settings.dashboardUpdatedAt, timeZone: ctx.timeZone }));
+      return;
+    case "huippu":
+    case "huiput":
+    case "ennatys":
+    case "ennatykset":
+    case "parhaat":
+      await huippuCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "pohjat":
     case "pohjanoteeraus":
@@ -787,6 +886,13 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
     case "dashboard":
     case "tilastot":
       await reply(ctx, msg, renderDashboard({ updatedAt: settings.dashboardUpdatedAt, timeZone: ctx.timeZone }));
+      return;
+    case "huippu":
+    case "huiput":
+    case "ennatys":
+    case "ennatykset":
+    case "parhaat":
+      await huippuCommand(ctx, msg, msg.text ?? msg.caption ?? "");
       return;
     case "pohjat":
     case "pohjanoteeraus":

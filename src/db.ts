@@ -296,6 +296,12 @@ export interface WorstOverallRow {
   score: number;
 }
 
+export interface BestOverallRow {
+  player_id: number;
+  day: string;
+  score: number;
+}
+
 export async function worstResultsByGame(db: D1Database, excludedDays: string[] = []): Promise<WorstResultRow[]> {
   const whereClause =
     excludedDays.length > 0 ? `WHERE day NOT IN (${excludedDays.map(() => "?").join(", ")})` : "";
@@ -334,6 +340,47 @@ export async function worstOverallByPlayer(db: D1Database): Promise<WorstOverall
        WHERE rn = 1`,
     )
     .all<WorstOverallRow>();
+  return results;
+}
+
+export async function bestResultsByGame(db: D1Database, excludedDays: string[] = []): Promise<ResultRow[]> {
+  const whereClause =
+    excludedDays.length > 0 ? `WHERE day NOT IN (${excludedDays.map(() => "?").join(", ")})` : "";
+  const query = `
+    SELECT player_id, game, day, puzzle, score, max_score, submitted_at, rounds_json, raw_text
+    FROM (
+      SELECT player_id, game, day, puzzle, score, max_score, submitted_at, rounds_json, raw_text,
+             ROW_NUMBER() OVER (
+               PARTITION BY player_id, game
+               ORDER BY score DESC, day DESC
+             ) as rn
+      FROM results
+      ${whereClause}
+    )
+    WHERE rn = 1
+  `;
+  const stmt = db.prepare(query);
+  const bound = excludedDays.length > 0 ? stmt.bind(...excludedDays) : stmt;
+  const { results } = await bound.all<ResultRow>();
+  return results;
+}
+
+export async function bestOverallByPlayer(db: D1Database): Promise<BestOverallRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT player_id, day, value AS score
+       FROM (
+         SELECT player_id, day, value,
+                ROW_NUMBER() OVER (
+                  PARTITION BY player_id
+                  ORDER BY value DESC, day DESC
+                ) as rn
+         FROM placements
+         WHERE category = 'overall'
+       )
+       WHERE rn = 1`,
+    )
+    .all<BestOverallRow>();
   return results;
 }
 
