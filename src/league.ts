@@ -46,7 +46,10 @@ function formatGameList(games: readonly GameId[]): string {
   return `${names.slice(0, -1).join(", ")} ja ${names[names.length - 1]}`;
 }
 
-/** Draws one random double-point day per game in [max(monday, todayDay), sunday]. Games may share a day. */
+/**
+ * Draws one random double-point day per game in [max(monday, todayDay), sunday].
+ * Days are sampled without replacement so games never share a day (whenever enough days remain in the week).
+ */
 export function drawDoubleDays(
   monday: string,
   todayDay: string,
@@ -55,10 +58,15 @@ export function drawDoubleDays(
   const sunday = addDays(monday, 6);
   const startDay = todayDay > monday && todayDay <= sunday ? todayDay : monday;
   const span = daysBetween(startDay, sunday) + 1;
-  const out = {} as Record<GameId, string>;
-  for (const game of GAMES) {
-    out[game.id] = addDays(startDay, Math.floor(rand() * span));
+  const pool = Array.from({ length: span }, (_, i) => addDays(startDay, i));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
   }
+  const out = {} as Record<GameId, string>;
+  GAMES.forEach((game, idx) => {
+    out[game.id] = pool[idx % pool.length]!;
+  });
   return out;
 }
 

@@ -178,22 +178,31 @@ describe("weekly league double-point days", () => {
   const MON_0701 = "2026-11-02T05:01:30Z"; // 07:01 Helsinki
   const WED_0700 = "2026-11-04T05:00:30Z"; // 07:00 Helsinki
 
-  it("drawDoubleDays picks one day per game within Mon–Sun, or today–Sun when drawn mid-week", () => {
-    const seq = (vals: number[]) => {
-      let i = 0;
-      return () => vals[i++ % vals.length]!;
-    };
-    const fromMonday = drawDoubleDays("2026-11-02", "2026-11-02", seq([0, 0.5, 0.999]));
-    expect(fromMonday).toEqual({
-      eraly: "2026-11-02",
-      krillion: "2026-11-05",
-      sizeitup: "2026-11-08",
-    });
+  it("drawDoubleDays picks distinct days per game within Mon–Sun, or today–Sun when drawn mid-week", () => {
+    for (const r of [() => 0, () => 0.999]) {
+      const fromMonday = drawDoubleDays("2026-11-02", "2026-11-02", r);
+      const days = Object.values(fromMonday);
+      expect(new Set(days).size).toBe(3);
+      for (const d of days) expect(d).toMatch(/^2026-11-0[2-8]$/);
+    }
 
-    const fromWednesday = drawDoubleDays("2026-11-02", "2026-11-04", seq([0, 0.5, 0.999]));
-    expect(fromWednesday).toEqual({
-      eraly: "2026-11-04",
-      krillion: "2026-11-06",
+    for (let i = 0; i < 50; i++) {
+      const fromMonday = drawDoubleDays("2026-11-02", "2026-11-02");
+      const days = Object.values(fromMonday);
+      expect(new Set(days).size).toBe(3);
+      for (const d of days) expect(d).toMatch(/^2026-11-0[2-8]$/);
+
+      const fromWednesday = drawDoubleDays("2026-11-02", "2026-11-04");
+      const midDays = Object.values(fromWednesday);
+      expect(new Set(midDays).size).toBe(3);
+      for (const d of midDays) expect(d).toMatch(/^2026-11-0[4-8]$/);
+    }
+
+    // Fewer remaining days than games (Sunday): wraps gracefully without crashing.
+    const onSunday = drawDoubleDays("2026-11-02", "2026-11-08", () => 0);
+    expect(onSunday).toEqual({
+      eraly: "2026-11-08",
+      krillion: "2026-11-08",
       sizeitup: "2026-11-08",
     });
   });
@@ -207,6 +216,7 @@ describe("weekly league double-point days", () => {
     for (const game of ["eraly", "krillion", "sizeitup"]) {
       expect(parsed[game]).toMatch(/^2026-11-0[2-8]$/);
     }
+    expect(new Set(Object.values(parsed)).size).toBe(3);
 
     await tick(makeCtx(tg, WED_NOON));
     const second = await env.DB.prepare("SELECT value FROM settings WHERE key = 'league_double_days:2026-11-02'").first<{ value: string }>();
