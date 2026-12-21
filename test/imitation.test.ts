@@ -45,7 +45,7 @@ beforeEach(async () => {
   await resetDb();
   tg = new FakeTelegram();
   await env.DB.prepare(
-    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?), ('imitation_week:2026-10-19', '2026-10-23'), ('matto_week:2026-10-19', '2026-10-25')",
+    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?), ('imitation_week:2026-10-19', '2026-10-23'), ('matto_week:2026-10-19', '2026-10-25'), ('league_double_days:2026-10-19', '{}')",
   )
     .bind(BOT_USERNAME, COMMAND_MENUS, String(GROUP))
     .run();
@@ -165,7 +165,7 @@ describe("the weekly draw", () => {
     await register();
     await suggest("Mikki Hiiri", "Aku Ankka");
     await env.DB.prepare(
-      "INSERT INTO settings (key, value) VALUES ('imitation_week:2026-10-26', '2026-10-26'), ('imitation_week:2026-11-02', '2026-11-02'), ('imitation_week:2026-11-09', '2026-11-09')",
+      "INSERT INTO settings (key, value) VALUES ('imitation_week:2026-10-26', '2026-10-26'), ('imitation_week:2026-11-02', '2026-11-02'), ('imitation_week:2026-11-09', '2026-11-09'), ('league_double_days:2026-10-26', '{}'), ('league_double_days:2026-11-02', '{}'), ('league_double_days:2026-11-09', '{}')",
     ).run();
     for (const t of [T0900, MON0900, "2026-11-02T07:00:30Z", "2026-11-09T07:00:30Z"]) await tick(makeCtx(tg, t));
     const drawn = groupTexts()

@@ -40,7 +40,7 @@ import { dayIsClosed, EXPECTED_PLAYERS, isGroupMember, reply, send, sendToGroup,
 
 export { EXPECTED_PLAYERS };
 import { syncCommandMenus } from "./commands";
-import { leagueBlockForDay, leagueText, leagueTick } from "./league";
+import { doubleGamesForBoard, leagueBlockForDay, leagueText, leagueTick } from "./league";
 import {
   awardAnimePoints,
   getRenderedAnimeLeaderboard,
@@ -1546,9 +1546,10 @@ async function recordResults(ctx: Ctx, user: User, results: ParsedResult[], rawI
 // ---------- board ----------
 
 async function boardText(ctx: Ctx, settings: Settings, day: string, closed: boolean): Promise<string> {
-  const [results, players] = await Promise.all([
+  const [results, players, doubleGames] = await Promise.all([
     resultsForDay(ctx.db, day),
     allPlayers(ctx.db),
+    doubleGamesForBoard(ctx, day),
   ]);
   return renderBoard({
     day,
@@ -1557,6 +1558,7 @@ async function boardText(ctx: Ctx, settings: Settings, day: string, closed: bool
     closed,
     closeTime: ctx.closeTime,
     botUsername: settings.botUsername,
+    doubleGames,
   });
 }
 
