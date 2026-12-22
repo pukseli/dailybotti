@@ -47,7 +47,7 @@ beforeEach(async () => {
   // Command menus start up to date, as after any deploy that didn't change them.
   // Pin Matto's auto-day off Friday test dates so tick() doesn't start a contest mid-test.
   await env.DB.prepare(
-    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('matto_week:2026-10-19', '2026-10-25'), ('league_double_days:2026-10-19', '{}')",
+    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('matto_week:2026-10-19', '2026-10-25')",
   )
     .bind(BOT_USERNAME, COMMAND_MENUS)
     .run();

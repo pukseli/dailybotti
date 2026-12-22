@@ -54,7 +54,7 @@ beforeEach(async () => {
   await resetDb();
   tg = new FakeTelegram();
   await env.DB.prepare(
-    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?), ('league_double_days:2026-10-19', '{}')",
+    "INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?)",
   )
     .bind(BOT_USERNAME, COMMAND_MENUS, String(GROUP))
     .run();

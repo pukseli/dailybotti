@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleUpdate, tick } from "../src/bot";
 import { COMMAND_MENUS } from "../src/commands";
-import { drawDoubleDays } from "../src/league";
 import { TelegramError } from "../src/telegram";
 import { isoWeek } from "../src/time";
 import {
@@ -45,7 +44,6 @@ beforeEach(async () => {
   await env.DB.prepare(
     `INSERT INTO settings (key, value) VALUES ('bot_username', ?), ('bot_id', '999'), ('command_menus', ?), ('group_chat_id', ?),
      ('league_since', '2026-11-02'),
-     ('league_double_days:2026-11-02', '{}'), ('league_double_days:2026-11-09', '{}'),
      ('imitation_week:2026-11-02', '2026-11-08'), ('matto_week:2026-11-02', '2026-11-08'),
      ('imitation_week:2026-11-09', '2026-11-15'), ('matto_week:2026-11-09', '2026-11-15')`,
   )
@@ -115,9 +113,7 @@ describe("a weekly league season", () => {
         "🥈 Anna · 249.0 · 1 pv · 1 päivävoitto · −83.8",
         "",
         "Viikon mestari: <b>Ben</b> 🎉",
-        "",
-        "📅 <b>Uusi kausi alkoi · viikko 46</b> (2026-11-09 – 2026-11-15)",
-        "Kaikki aloittavat nollasta. Jokaiselle pelille on arvottu viikolle yksi salainen tuplapistepäivä (2× vain viikkoliigapisteisiin), joka ilmoitetaan pelipäivänä! Tilanne: /viikko",
+        "Uusi kausi alkoi, ja kaikki aloittavat nollasta. Tilanne: /viikko",
       ].join("\n"),
     ]);
     await tick(makeCtx(tg, NEXT_MON_0001));
@@ -167,246 +163,6 @@ describe("a weekly league season", () => {
     tg.clear();
     await tick(makeCtx(tg, NEXT_MON_0000));
     expect(groupTexts()).toEqual([]);
-    const season = await env.DB.prepare("SELECT day, rank, value FROM placements WHERE category = 'league'").all();
-    expect(season.results).toEqual([{ day: "2026-11-02", rank: 1, value: 249 }]);
-  });
-});
-
-describe("weekly league double-point days", () => {
-  const MON_0659 = "2026-11-02T04:59:30Z"; // 06:59 Helsinki (UTC+2)
-  const MON_0700 = "2026-11-02T05:00:30Z"; // 07:00 Helsinki
-  const MON_0701 = "2026-11-02T05:01:30Z"; // 07:01 Helsinki
-  const WED_0700 = "2026-11-04T05:00:30Z"; // 07:00 Helsinki
-
-  it("drawDoubleDays picks distinct days per game within Mon–Sun, or today–Sun when drawn mid-week", () => {
-    for (const r of [() => 0, () => 0.999]) {
-      const fromMonday = drawDoubleDays("2026-11-02", "2026-11-02", r);
-      const days = Object.values(fromMonday);
-      expect(new Set(days).size).toBe(3);
-      for (const d of days) expect(d).toMatch(/^2026-11-0[2-8]$/);
-    }
-
-    for (let i = 0; i < 50; i++) {
-      const fromMonday = drawDoubleDays("2026-11-02", "2026-11-02");
-      const days = Object.values(fromMonday);
-      expect(new Set(days).size).toBe(3);
-      for (const d of days) expect(d).toMatch(/^2026-11-0[2-8]$/);
-
-      const fromWednesday = drawDoubleDays("2026-11-02", "2026-11-04");
-      const midDays = Object.values(fromWednesday);
-      expect(new Set(midDays).size).toBe(3);
-      for (const d of midDays) expect(d).toMatch(/^2026-11-0[4-8]$/);
-    }
-
-    // Fewer remaining days than games (Sunday): wraps gracefully without crashing.
-    const onSunday = drawDoubleDays("2026-11-02", "2026-11-08", () => 0);
-    expect(onSunday).toEqual({
-      eraly: "2026-11-08",
-      krillion: "2026-11-08",
-      sizeitup: "2026-11-08",
-    });
-  });
-
-  it("auto-draws double-point days once on the first tick of the week", async () => {
-    await env.DB.prepare("DELETE FROM settings WHERE key = 'league_double_days:2026-11-02'").run();
-    await tick(makeCtx(tg, MON_NOON));
-    const first = await env.DB.prepare("SELECT value FROM settings WHERE key = 'league_double_days:2026-11-02'").first<{ value: string }>();
-    expect(first).not.toBeNull();
-    const parsed = JSON.parse(first!.value) as Record<string, string>;
-    for (const game of ["eraly", "krillion", "sizeitup"]) {
-      expect(parsed[game]).toMatch(/^2026-11-0[2-8]$/);
-    }
-    expect(new Set(Object.values(parsed)).size).toBe(3);
-
-    await tick(makeCtx(tg, WED_NOON));
-    const second = await env.DB.prepare("SELECT value FROM settings WHERE key = 'league_double_days:2026-11-02'").first<{ value: string }>();
-    expect(second?.value).toBe(first!.value);
-  });
-
-  it("announces double-point days once at 07:00, retries on failure, skips closed days, and handles 1, 2 or 3 games", async () => {
-    await env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'league_double_days:2026-11-02'")
-      .bind(JSON.stringify({ eraly: "2026-11-02", krillion: "2026-11-04", sizeitup: "2026-11-04" }))
-      .run();
-
-    // Before 07:00: silent.
-    await tick(makeCtx(tg, MON_0659));
-    expect(groupTexts()).toEqual([]);
-
-    // 07:00 failure: claim is released so next minute retries.
-    tg.fail("sendMessage", new TelegramError("sendMessage", 502, "Bad Gateway"), (p) => p.chat_id === GROUP);
-    await tick(makeCtx(tg, MON_0700));
-    const afterFail = await env.DB.prepare("SELECT value FROM settings WHERE key = 'league_double_announced:2026-11-02'").first();
-    expect(afterFail).toBeNull();
-    tg.clear();
-
-    // 07:01 retry succeeds once (1 game).
-    await tick(makeCtx(tg, MON_0701));
-    expect(groupTexts()).toEqual([
-      [
-        "⚡ <b>Viikkoliigan tuplapistepäivä!</b> (2026-11-02)",
-        "",
-        "Tänään pelistä <b>Eraly</b> saa <b>2× pisteet</b> viikkoliigaan!",
-        "<i>Tuplapisteet vaikuttavat vain viikkoliigapisteisiin, eivät muihin tilastoihin.</i>",
-      ].join("\n"),
-    ]);
-
-    // Subsequent tick does not repeat.
-    await tick(makeCtx(tg, MON_NOON));
-    expect(groupTexts()).toHaveLength(1);
-
-    // Wednesday (2 games on the same day).
-    tg.clear();
-    await tick(makeCtx(tg, WED_0700));
-    expect(groupTexts()).toEqual([
-      [
-        "⚡ <b>Viikkoliigan tuplapistepäivä!</b> (2026-11-04)",
-        "",
-        "Tänään peleistä <b>Krillion ja Size It Up</b> saa <b>2× pisteet</b> viikkoliigaan!",
-        "<i>Tuplapisteet vaikuttavat vain viikkoliigapisteisiin, eivät muihin tilastoihin.</i>",
-      ].join("\n"),
-    ]);
-
-    // All 3 games on the same day (Sunday).
-    await env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'league_double_days:2026-11-09'")
-      .bind(JSON.stringify({ eraly: "2026-11-09", krillion: "2026-11-09", sizeitup: "2026-11-09" }))
-      .run();
-    await env.DB.prepare("INSERT INTO days (day, finalized_at) VALUES ('2026-11-09', '2026-11-09T04:00:00Z')").run();
-    tg.clear();
-    await tick(makeCtx(tg, "2026-11-09T05:00:30Z"));
-    expect(groupTexts()).toEqual([]); // already finalized day is skipped
-
-    // Unfinalized day with all 3 games announces properly.
-    await env.DB.prepare("DELETE FROM days WHERE day = '2026-11-09'").run();
-    await tick(makeCtx(tg, "2026-11-09T05:01:30Z"));
-    expect(groupTexts()).toEqual([
-      [
-        "⚡ <b>Viikkoliigan tuplapistepäivä!</b> (2026-11-09)",
-        "",
-        "Tänään peleistä <b>Eraly, Krillion ja Size It Up</b> saa <b>2× pisteet</b> viikkoliigaan!",
-        "<i>Tuplapisteet vaikuttavat vain viikkoliigapisteisiin, eivät muihin tilastoihin.</i>",
-      ].join("\n"),
-    ]);
-  });
-
-  it("shows double-point games on the live board only on their day and never leaks future dates", async () => {
-    await env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'league_double_days:2026-11-02'")
-      .bind(JSON.stringify({ eraly: "2026-11-02", krillion: "2026-11-04", sizeitup: "2026-11-07" }))
-      .run();
-
-    // Monday: Eraly is doubled; future dates (2026-11-04, 2026-11-07) must NOT be leaked.
-    await handleUpdate(makeCtx(tg, MON_NOON), dm(anna, eralyShare(ERALY[MON], 500)));
-    await handleUpdate(makeCtx(tg, MON_NOON), inGroup(anna, "/today"));
-    const monBoard = tg.lastTextTo(GROUP);
-    expect(monBoard).toContain("Eraly #18 (⚡2×) · Krillion #110 · Size It Up");
-    expect(monBoard).toContain("⚡ <i>Viikkoliigan tuplapisteet tänään: Eraly</i>");
-    expect(monBoard).not.toContain("2026-11-04");
-    expect(monBoard).not.toContain("2026-11-07");
-
-    await handleUpdate(makeCtx(tg, MON_NOON), inGroup(anna, "/viikko"));
-    const monLeague = tg.lastTextTo(GROUP);
-    expect(monLeague).toContain("⚡ <b>Tänään 2× viikkoliigapisteet:</b> Eraly");
-    expect(monLeague).not.toContain("2026-11-04");
-    expect(monLeague).not.toContain("2026-11-07");
-
-    // Tuesday (no double games): board omits the banner and markers.
-    await handleUpdate(makeCtx(tg, "2026-11-03T10:00:00Z"), dm(anna, eralyShare(19, 500)));
-    await handleUpdate(makeCtx(tg, "2026-11-03T10:00:00Z"), inGroup(anna, "/today"));
-    const tueBoard = tg.lastTextTo(GROUP);
-    expect(tueBoard).not.toContain("⚡2×");
-    expect(tueBoard).not.toContain("tuplapisteet tänään");
-  });
-
-  it("doubles only weekly league points, keeps all other stats untouched, and handles skipped games", async () => {
-    // Monday: Eraly 2×. Wednesday: Krillion & Size It Up 2×.
-    await env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'league_double_days:2026-11-02'")
-      .bind(JSON.stringify({ eraly: "2026-11-02", krillion: "2026-11-04", sizeitup: "2026-11-04" }))
-      .run();
-
-    // Monday: Anna plays all three (Eraly 640 -> 91.4, Krillion 540 -> 77.1, Size It Up 402 -> 80.4 => base 249.0; bonus 91.4 => league 340.4).
-    // Ben plays only Eraly (500 -> 71.4; bonus 71.4 => league 142.8).
-    await handleUpdate(makeCtx(tg, MON_NOON), dm(anna, allThree(MON, 640, 540, 402)));
-    await handleUpdate(makeCtx(tg, MON_NOON), dm(ben, eralyShare(ERALY[MON], 500)));
-
-    await handleUpdate(makeCtx(tg, MON_NOON), inGroup(anna, "/viikko"));
-    const monMid = tg.lastTextTo(GROUP);
-    expect(monMid).toContain("🥇 Anna · 340.4 · 1 pv");
-    expect(monMid).toContain("🥈 Ben · 142.8 · 1 pv · −197.6");
-    expect(monMid).toContain("Jäljellä 7 päivää, eli enintään 2400 pistettä kullekin (sis. 3 tuplapistepeliä).");
-
-    await tick(makeCtx(tg, TUE_0000));
-    const monPodium = groupTexts().find((t) => t.startsWith("🏁"))!;
-    // Daily podium keeps normal (un-doubled) overall scores!
-    expect(monPodium).toContain("🥇 Anna · 249.0");
-    expect(monPodium).toContain("🥈 Ben · 71.4 · 1/3 games");
-    // League block underneath shows doubled totals and remaining doubles.
-    expect(monPodium).toContain(
-      "📅 <b>Viikkoliiga</b> · viikko 45\n⚡ Tänään 2× viikkoliigapisteet: Eraly\n🥇 Anna · 340.4\n🥈 Ben · 142.8 · −197.6\nJäljellä 6 päivää, eli enintään 2000 pistettä kullekin (sis. 2 tuplapistepeliä).",
-    );
-
-    // Wednesday: Ben plays all three (600/700=85.7, 600/700=85.7, 450/500=90.0 => base 261.4; bonus 85.7+90.0=175.7 => league day 437.1 => total 579.9).
-    // Anna skips Krillion & Size It Up and only plays Eraly (350/700=50.0 => base 50.0; bonus 0 => total 390.4).
-    await handleUpdate(makeCtx(tg, WED_NOON), dm(ben, allThree("2026-11-04", 600, 600, 450)));
-    await handleUpdate(makeCtx(tg, WED_NOON), dm(anna, eralyShare(ERALY["2026-11-04"], 350)));
-
-    await handleUpdate(makeCtx(tg, WED_NOON), inGroup(anna, "/viikko"));
-    const wedMid = tg.lastTextTo(GROUP);
-    expect(wedMid).toContain("⚡ <b>Tänään 2× viikkoliigapisteet:</b> Krillion ja Size It Up");
-    expect(wedMid).toContain("🥇 Ben · 579.9 · 2 pv");
-    expect(wedMid).toContain("🥈 Anna · 390.4 · 2 pv · −189.5");
-    expect(wedMid).toContain("<i>Viikon pelatut tuplapistepelit: Eraly (2026-11-02).</i>");
-    expect(wedMid).toContain("Jäljellä 5 päivää, eli enintään 1700 pistettä kullekin (sis. 2 tuplapistepeliä).");
-
-    await tick(makeCtx(tg, THU_0000));
-    const wedPodium = groupTexts().filter((t) => t.startsWith("🏁")).pop()!;
-    expect(wedPodium).toContain("🥇 Ben · 261.4");
-    expect(wedPodium).toContain("🥈 Anna · 50.0 · 1/3 games");
-    expect(wedPodium).toContain("Jäljellä 4 päivää, eli enintään 1200 pistettä kullekin.");
-
-    // Close the season.
-    tg.clear();
-    await tick(makeCtx(tg, NEXT_MON_0000));
-    expect(groupTexts()[0]).toContain("🥇 Ben · 579.9 · 2 pv · 1 päivävoitto");
-    expect(groupTexts()[0]).toContain("🥈 Anna · 390.4 · 2 pv · 1 päivävoitto · −189.5");
-
-    // Verify placements: overall & individual games are untouched; league has doubled totals.
-    const overallRows = await env.DB.prepare(
-      "SELECT day, player_id, value FROM placements WHERE category = 'overall' ORDER BY day, player_id",
-    ).all();
-    expect(overallRows.results).toEqual([
-      { day: "2026-11-02", player_id: anna.id, value: 249 },
-      { day: "2026-11-02", player_id: ben.id, value: 71.4 },
-      { day: "2026-11-04", player_id: anna.id, value: 50 },
-      { day: "2026-11-04", player_id: ben.id, value: 261.4 },
-    ]);
-    const leagueRows = await env.DB.prepare(
-      "SELECT day, player_id, rank, value FROM placements WHERE category = 'league' ORDER BY rank",
-    ).all();
-    expect(leagueRows.results).toEqual([
-      { day: "2026-11-02", player_id: ben.id, rank: 1, value: 579.9 },
-      { day: "2026-11-02", player_id: anna.id, rank: 2, value: 390.4 },
-    ]);
-
-    // Verify /leaderboard and /me show un-doubled overall averages and bests.
-    await handleUpdate(makeCtx(tg, NEXT_MON_NOON), inGroup(anna, "/leaderboard"));
-    const lb = tg.lastTextTo(GROUP);
-    // Ben overall avg = (71.4 + 261.4) / 2 = 166.4; Anna overall avg = (249.0 + 50.0) / 2 = 149.5
-    expect(lb).toContain("1. Ben  🥇1 🥈1 🥉0 · 166.4 · 2");
-    expect(lb).toContain("2. Anna  🥇1 🥈1 🥉0 · 149.5 · 2");
-    expect(lb).toContain("1. Ben  🥇1 🥈0 🥉0 · 1");
-
-    await handleUpdate(makeCtx(tg, NEXT_MON_NOON), dm(ben, "/me"));
-    const me = tg.lastTextTo(ben.id);
-    expect(me).toContain("<b>Overall</b>: 🥇1 🥈1 🥉0 · avg 166.4 · best 261.4");
-    expect(me).toContain("<b>📅 Viikkoliiga</b>: 🥇1 🥈0 🥉0 · paras kausi 579.9 p · 1 kausi");
-  });
-
-  it("applies no double-point bonus for historical seasons without a schedule", async () => {
-    await env.DB.prepare("DELETE FROM settings WHERE key = 'league_double_days:2026-11-02'").run();
-    await env.DB.prepare("UPDATE settings SET value = '2026-11-09' WHERE key = 'league_since'").run();
-    await handleUpdate(makeCtx(tg, MON_NOON), dm(anna, allThree(MON, 640, 540, 402)));
-    await tick(makeCtx(tg, TUE_0000));
-    tg.clear();
-    await tick(makeCtx(tg, NEXT_MON_0000));
     const season = await env.DB.prepare("SELECT day, rank, value FROM placements WHERE category = 'league'").all();
     expect(season.results).toEqual([{ day: "2026-11-02", rank: 1, value: 249 }]);
   });

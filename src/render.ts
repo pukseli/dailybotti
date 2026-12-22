@@ -78,26 +78,14 @@ export function renderBoard(opts: {
   closed: boolean;
   closeTime: string;
   botUsername: string | null;
-  doubleGames?: GameId[];
 }): string {
   const { day, results, names } = opts;
-  const doubleSet = new Set(opts.doubleGames ?? []);
-  const titles = GAMES.map((g) => (doubleSet.has(g.id) ? `${gameTitle(g, day)} (⚡2×)` : gameTitle(g, day)));
+  const titles = GAMES.map((g) => gameTitle(g, day));
   const lines = [
     opts.closed ? `🔒 <b>${dayLabel(day)}</b> · closed` : `📋 <b>${dayLabel(day)}</b> · today's board`,
     titles.join(" · "),
+    "",
   ];
-  if (doubleSet.size > 0) {
-    const doubleNames = GAMES.filter((g) => doubleSet.has(g.id)).map((g) => g.name);
-    const formattedNames =
-      doubleNames.length <= 1
-        ? (doubleNames[0] ?? "")
-        : doubleNames.length === 2
-          ? `${doubleNames[0]} ja ${doubleNames[1]}`
-          : `${doubleNames.slice(0, -1).join(", ")} ja ${doubleNames[doubleNames.length - 1]}`;
-    lines.push(`⚡ <i>Viikkoliigan tuplapisteet tänään: ${escapeHtml(formattedNames)}</i>`);
-  }
-  lines.push("");
   const players = [...new Set(results.map((r) => r.player_id))]
     .map((id) => ({
       id,
@@ -1095,24 +1083,24 @@ export function renderHelp(opts: { closeTime: string; timeZone: string; linked: 
     "• Vain päivän pelit lasketaan, eivät Unlimited-, arkisto- tai teemapelit eivätkä Size It Upin Pop Culture tai Geography.",
     "• Vain ensimmäinen tulos kustakin pelistä lasketaan.",
     "• Size It Up lasketaan sille päivälle, jona lähetät sen, joten lähetä se ennen päivän sulkeutumista. Vanhoja pelejä, kuten arkistosta pelattuja, ei lasketa.",
-    "• Kokonaispisteet: pelit prosentteina maksimista (yht. max 300). Pelaamaton peli = 0.",
-    `• Viikkoliiga (ma–su): päivien pisteet yhteen, väliin jäänyt päivä 0. Joka pelille yksi satunnainen 2×-päivä/vko (vain viikkoliigaan), ilmoitetaan pelipäivänä. Päättyy su ${closes}.`,
-    "• Daily Mättö -sijoitukset näkyvät leaderboardilla, eivät vaikuta päivän overall-pisteisiin.",
+    "• Kokonaispisteet: jokainen peli prosentteina maksimistaan, yhteensä enintään 300. Pelaamatta jäänyt peli on 0.",
+    `• Viikkoliiga: jokainen viikko maanantaista sunnuntaihin on oma kautensa. Päivien kokonaispisteet lasketaan yhteen, ja väliin jäänyt päivä on 0. Kausi päättyy sunnuntaina ${closes}, ja maanantaina kaikki aloittavat nollasta.`,
+    "• Daily Mättö -sijoitukset näkyvät leaderboardilla, mutta eivät vaikuta päivän overall-pisteisiin.",
     "",
     "<b>Komennot</b>",
-    "/komennot (!help) – kaikki komennot",
+    "/komennot (tai !help) – luettelee kaikki käytössä olevat komennot",
     "/today – päivän taulu",
-    "/tulos [pelaaja] [peli] [eilen|YYYY-MM-DD|#nro] – tulos kierroksittain (päivän ollessa auki vain omat)",
-    "/huippu [pelaaja] [peli] – parhaat tulokset",
-    "/goat [pelaaja] [peli] – teoreettinen huippurivi",
-    "/pohja [pelaaja] [peli] – huonoimmat tulokset",
+    "/tulos [pelaaja] [peli] [eilen | YYYY-MM-DD | #nro] (tai /tulokset) – pelaajan pelitulos kierroksittain (omat tulokset päivän ollessa auki, kaikkien tulokset päivän sulkeuduttua)",
+    "/huippu [pelaaja] [peli] – kaikkien aikojen parhaat tulokset (pelaaja + peli näyttää kierroserittelyn)",
+    "/goat [pelaaja] [peli] – pelaajan teoreettinen huippurivi kaikista tuloksista",
+    "/pohja [pelaaja] [peli] – kaikkien aikojen huonoimmat tulokset (pelaaja + peli näyttää kierroserittelyn)",
     "/me – omat tilastosi",
     "/leaderboard – kaikkien aikojen tilanne",
-    "/viikko (/liiga) – viikkoliigan tilanne",
-    "/dashboard (/tilastot) – tilastodashboard ja päivitysaika",
-    "/regressio – hajonta-analyysi (kärjestä, pelaajasta tai vastauksena viestiin)",
-    "/name Uusi nimi (/nimi) – vaihda nimesi (/name reset palauttaa)",
-    "/vote-leaderboard – äänestys väliaikatilanteesta (/finalize päivän sulkemiseen)",
+    "/viikko (tai /liiga) – viikkoliigan tilanne",
+    "/dashboard (tai /tilastot) – linkki tilastodashboardiin ja sen viimeisin päivitysaika",
+    "/regressio – hajonta-analyysi: ilman nimeä kärjestä, nimen kanssa siitä pelaajasta, tai vastauksena viestiin sen tuloksesta",
+    "/name Uusi nimi (tai /nimi) – vaihda nimesi tauluun, palkintopalleille ja tilastoihin. /name reset palauttaa Telegram-nimen",
+    "/vote-leaderboard (tai /vote_leaderboard, !vote-leaderboard) – käynnistä äänestys päivän väliaikatilanteen julkaisusta (tai /finalize / /vote-leaderboard finalize päivän sulkemisesta)",
     "/setup – yhdistä botti ryhmään (vain ylläpitäjille)",
     "/help – tämä ohje",
     "",
