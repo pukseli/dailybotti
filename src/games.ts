@@ -83,26 +83,35 @@ const KRILLION_BLOCK =
 
 // Old format:
 // "Size It Up\nOverall Score 437\n\n🟥🟥🟥🟥⬜ 85\n...\nhttps://magnitudle.com/size-it-up"
-// Later format (e.g. desktop clipboard copy):
+// Desktop clipboard format (2026-11-04):
 // "Magnitudle — Size It Up\n2026-11-04\n\nScore: 437/500\n\n🟥🟥🟥🟥⬜ 85\n...\n\nhttps://magnitudle.com/size-it-up"
-// Current format, with the puzzle number:
+// Next-line numbered format (2026-11-15):
 // "Size It Up\n#98\n\nScore: 285/500\n\n🟥🟥⬜⬜⬜ 41\n...\n\nhttps://magnitudle.com/size-it-up"
-// Pop Culture, Geography, Unlimited and Archive have different titles or suffixes and don't match.
-const SIZE_IT_UP_DATE_OR_NUMBER = "(?:\\n[^\\S\\n]*(?:\\d{4}-\\d{2}-\\d{2}|#[^\\S\\n]*(\\d+))[^\\S\\n]*)?";
+// Current inline numbered format (2026-12):
+// "Size It Up #137\n\nScore: 291/500\n\n🟥🟥🟥🟥⬜️ 75\n...\n\nhttps://magnitudle.com/size-it-up"
+// Pop Culture, Geography, What If?, Unlimited, Practice and Archive are rejected.
+const SIZE_IT_UP_DATE_OR_NUMBER =
+  "(?:(?:[^\\S\\n]+|[^\\S\\n]*\\n[^\\S\\n]*)#[^\\S\\n]*(\\d+)|[^\\S\\n]*\\n[^\\S\\n]*\\d{4}-\\d{2}-\\d{2})?[^\\S\\n]*";
+const SIZE_IT_UP_DATE_OR_NUMBER_NC =
+  "(?:(?:[^\\S\\n]+|[^\\S\\n]*\\n[^\\S\\n]*)#[^\\S\\n]*\\d+|[^\\S\\n]*\\n[^\\S\\n]*\\d{4}-\\d{2}-\\d{2})?[^\\S\\n]*";
 const SIZE_IT_UP = new RegExp(
-  "(?:^|\\n)[^\\S\\n]*(?:Magnitudle[^\\S\\n]*[—–-][^\\S\\n]*)?Size It Up[^\\S\\n]*" +
+  "(?:^|\\n)[^\\S\\n]*(?:Magnitudle[^\\S\\n]*[—–-][^\\S\\n]*)?Size It Up" +
     SIZE_IT_UP_DATE_OR_NUMBER +
     "\\n\\s*(?:Overall Score|Score:?)[^\\S\\n]*(\\d+(?:[.,]\\d+)?)(?:\\s*\\/\\s*500)?(?!\\d)",
 );
 const SIZE_IT_UP_OTHER =
-  /(?:Size It Up[^\n]*\S[^\n]*\n\s*(?:Overall Score|Score:?)|Size It Up[^\n]*\n[^\S\n]*\d{4}-\d{2}-\d{2}[^\S\n]*·|Magnitudle[^\S\n]*[—–-][^\S\n]*Size It Up[^\n]*\S[^\n]*\n|Size It Up Archive|Size It Up Unlimited|(?:^|\n)[^\S\n]*(?:Pop Culture|Geography)[^\n]*\n(?:[^\S\n]*#[^\S\n]*\d+[^\S\n]*\n)?\s*Score:?[^\S\n]*\d+\s*\/\s*500)/i;
+  /(?:Size It Up[^\n]*\S[^\n]*\n(?:\s*#[^\S\n]*\d+[^\S\n]*\n)?\s*(?:Overall Score|Score:?)|Size It Up[^\n]*\n[^\S\n]*\d{4}-\d{2}-\d{2}[^\S\n]*·|Magnitudle[^\S\n]*[—–-][^\S\n]*Size It Up[^\n]*\S[^\n]*\n|Size It Up\s+(?:Archive|Unlimited)|(?:^|\n)[^\S\n]*(?:Pop Culture|Geography|What If\?)[^\n]*\n(?:[^\S\n]*#[^\S\n]*\d+[^\S\n]*\n)?\s*Score:?[^\S\n]*\d+\s*\/\s*500)/i;
 const SIZE_IT_UP_ELEM = "(?:[🟥🔴⬜⚪◻◽▫]\\uFE0F?)";
 const SIZE_IT_UP_ROW = `(?:[^\\S\\n]*${SIZE_IT_UP_ELEM}{5}[^\\S\\n]+(?:\\d+(?:[.,]\\d+)?)\\*?[^\\S\\n]*(?:\\n|$))`;
+const SIZE_IT_UP_PRACTICE = new RegExp(
+  `(?:^|\\n)[^\\S\\n]*(?:Magnitudle[^\\S\\n]*[—–-][^\\S\\n]*)?Size It Up${SIZE_IT_UP_DATE_OR_NUMBER_NC}\\n\\s*(?:Overall Score|Score:?)[^\\S\\n]*\\d+(?:[.,]\\d+)?(?:\\s*\\/\\s*500)?(?!\\d)(?:\\n(?:[^\\S\\n]*\\n)?${SIZE_IT_UP_ROW}+)?(?:\\n?[^\\S\\n]*Practice[^\\S\\n]*(?:\\n|$)|(?:\\n?[^\\S\\n]*\\*[^\\n]*)?\\n?[^\\S\\n]*\\n?[^\\S\\n]*https?:\\/\\/magnitudle\\.com\\/(?:de\\/)?archive\\/size-it-up\\b)`,
+  "iu",
+);
 const SIZE_IT_UP_BLOCK = new RegExp(
-  `(?:^|\\n)[^\\S\\n]*((?:(?:Magnitudle[^\\S\\n]*[—–-][^\\S\\n]*)?Size It Up[^\\S\\n]*(?:\\n[^\\S\\n]*(?:\\d{4}-\\d{2}-\\d{2}|#[^\\S\\n]*\\d+)[^\\S\\n]*)?\\n\\s*(?:Overall Score|Score:?)[^\\S\\n]*\\d+(?:[.,]\\d+)?(?:\\s*/\\s*500)?(?!\\d))` +
+  `(?:^|\\n)[^\\S\\n]*((?:(?:Magnitudle[^\\S\\n]*[—–-][^\\S\\n]*)?Size It Up${SIZE_IT_UP_DATE_OR_NUMBER_NC}\\n\\s*(?:Overall Score|Score:?)[^\\S\\n]*\\d+(?:[.,]\\d+)?(?:\\s*/\\s*500)?(?!\\d))` +
     `(?:\\n(?:[^\\S\\n]*\\n)?(${SIZE_IT_UP_ROW}+))?` +
-    `(?:\n?[^\\S\\n]*\\*[^\n]*)?` +
-    `(?:\n?[^\\S\\n]*\n?[^\\S\\n]*https?:\\/\\/magnitudle\\.com\\/size-it-up\\S*)?)`,
+    `(?:\\n?[^\\S\\n]*\\*[^\\n]*)?` +
+    `(?:\\n?[^\\S\\n]*\\n?[^\\S\\n]*https?:\\/\\/magnitudle\\.com\\/(?:de\\/)?size-it-up\\S*)?)`,
   "u",
 );
 
@@ -132,13 +141,15 @@ export function parseResults(input: string): ParseOutcome {
   }
 
   const sizeItUp = SIZE_IT_UP.exec(text);
-  if (sizeItUp) {
+  if (sizeItUp && !SIZE_IT_UP_PRACTICE.test(text)) {
     const puzzle = sizeItUp[1] ? Number(sizeItUp[1]) : null;
     const score = Math.round(Number(sizeItUp[2]!.replace(",", ".")));
     if (score <= 500 && puzzle !== 0) results.push({ game: "sizeitup", puzzle, score });
     else rejected.push("That Size It Up result doesn't look right, so I skipped it.");
-  } else if (SIZE_IT_UP_OTHER.test(text)) {
-    rejected.push("Only the regular daily Size It Up counts (not Pop Culture, Geography, Unlimited or Archive).");
+  } else if (SIZE_IT_UP_OTHER.test(text) || (sizeItUp && SIZE_IT_UP_PRACTICE.test(text))) {
+    rejected.push(
+      "Only the regular daily Size It Up counts (not Pop Culture, Geography, What If?, Unlimited or Archive).",
+    );
   }
 
   return { results, rejected };

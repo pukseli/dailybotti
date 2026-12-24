@@ -61,8 +61,45 @@ describe("parseResults", () => {
     expect(parseRoundData(text, "sizeitup").rounds).toEqual([41, 76, 84, 20, 64]);
   });
 
-  it("refuses Pop Culture and Geography in the current share format", () => {
-    for (const title of ["Pop Culture", "Geography"]) {
+  it("reads the inline numbered Size It Up share format", () => {
+    const text = [
+      "Size It Up #137",
+      "",
+      "Score: 291/500",
+      "",
+      "🟥🟥🟥🟥⬜\uFE0F 75",
+      "⬜\uFE0F⬜\uFE0F⬜\uFE0F⬜\uFE0F⬜\uFE0F 1",
+      "🟥🟥🟥🟥⬜\uFE0F 72",
+      "🟥🟥🟥⬜\uFE0F⬜\uFE0F 57",
+      "🟥🟥🟥🟥⬜\uFE0F 86",
+    ].join("\n");
+    expect(parseResults(text)).toEqual({ results: [{ game: "sizeitup", puzzle: 137, score: 291 }], rejected: [] });
+    expect(parseRoundData(text, "sizeitup")).toEqual({
+      rounds: [75, 1, 72, 57, 86],
+      rawText: text,
+    });
+
+    const withUrl = `${text}\n\nhttps://magnitudle.com/size-it-up`;
+    expect(parseResults(withUrl)).toEqual({ results: [{ game: "sizeitup", puzzle: 137, score: 291 }], rejected: [] });
+    expect(parseRoundData(withUrl, "sizeitup")).toEqual({
+      rounds: [75, 1, 72, 57, 86],
+      rawText: withUrl,
+    });
+
+    const withPrefix = `Magnitudle — ${text}`;
+    expect(parseResults(withPrefix)).toEqual({ results: [{ game: "sizeitup", puzzle: 137, score: 291 }], rejected: [] });
+    expect(parseRoundData(withPrefix, "sizeitup")).toEqual({
+      rounds: [75, 1, 72, 57, 86],
+      rawText: withPrefix,
+    });
+
+    const zeroPuzzle = parseResults("Size It Up #0\n\nScore: 291/500");
+    expect(zeroPuzzle.results).toEqual([]);
+    expect(zeroPuzzle.rejected[0]).toContain("doesn't look right");
+  });
+
+  it("refuses Pop Culture, Geography and What If? in the current share format", () => {
+    for (const title of ["Pop Culture", "Geography", "What If?"]) {
       const out = parseResults(`${title}\n#45\n\nScore: 300/500\n\n🟥🟥🟥⬜⬜ 60\n\nhttps://magnitudle.com/size-it-up/pop-culture`);
       expect(out.results).toEqual([]);
       expect(out.rejected[0]).toContain("Only the regular daily Size It Up counts");
@@ -180,6 +217,12 @@ describe("parseResults", () => {
       "Magnitudle — Size It Up\n2026-11-04 · Unlimited\n\nScore: 400/500\n\nhttps://magnitudle.com/size-it-up/unlimited",
       "Magnitudle — Size It Up\n2026-11-04 · Practice\n\nScore: 400/500\n\nhttps://magnitudle.com/size-it-up?date=2026-11-01",
       "Magnitudle — Size It Up Archive\n2026-11-04 · Practice\n\nScore: 400/500\n\nhttps://magnitudle.com/size-it-up?date=2026-11-01",
+      "Size It Up: What If? #10\n\nScore: 300/500",
+      "Size It Up: Pop Culture #45\n\nScore: 300/500",
+      "Size It Up: Geography #45\n\nScore: 300/500",
+      "What If? #10\n\nScore: 300/500",
+      "Size It Up\nUnlimited\n\nScore: 400/500\n\nhttps://magnitudle.com/size-it-up?mode=unlimited",
+      "Size It Up #98\n\nScore: 400/500\n\n🟥🟥🟥🟥⬜ 80\n🟥🟥🟥🟥⬜ 80\n🟥🟥🟥🟥⬜ 80\n🟥🟥🟥🟥⬜ 80\n🟥🟥🟥🟥⬜ 80\nPractice\n\nhttps://magnitudle.com/archive/size-it-up/2026-11-15?key=abc&version=1",
     ];
     for (const text of rejectedCases) {
       const out = parseResults(text);

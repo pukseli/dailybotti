@@ -419,6 +419,35 @@ describe("numbered Size It Up results", () => {
     const saved = await env.DB.prepare("SELECT day FROM results WHERE player_id = ? AND puzzle = 99").bind(ben.id).first();
     expect(saved).toEqual({ day: "2026-10-24" });
   });
+
+  it("saves inline numbered Size It Up shares with rounds and checks archive/same-day rules", async () => {
+    await linkGroup();
+    const inlineShare = [
+      "Size It Up #137",
+      "",
+      "Score: 291/500",
+      "",
+      "🟥🟥🟥🟥⬜\uFE0F 75",
+      "⬜\uFE0F⬜\uFE0F⬜\uFE0F⬜\uFE0F⬜\uFE0F 1",
+      "🟥🟥🟥🟥⬜\uFE0F 72",
+      "🟥🟥🟥⬜\uFE0F⬜\uFE0F 57",
+      "🟥🟥🟥🟥⬜\uFE0F 86",
+    ].join("\n");
+    await handleUpdate(makeCtx(tg, FRI_NOON), dm(anna, inlineShare));
+    expect(tg.lastTextTo(anna.id)).toContain("✅ Size It Up #137: 291/500 saved.");
+    const row = await env.DB.prepare("SELECT day, puzzle, rounds_json FROM results WHERE player_id = ?")
+      .bind(anna.id)
+      .first();
+    expect(row).toEqual({ day: "2026-10-23", puzzle: 137, rounds_json: JSON.stringify([75, 1, 72, 57, 86]) });
+
+    // Saturday: Ben sends Friday's #137 after midnight -> refused as closed.
+    await handleUpdate(makeCtx(tg, SAT_NOON), dm(ben, "Size It Up #137\n\nScore: 350/500"));
+    expect(tg.lastTextTo(ben.id)).toContain("⛔ Size It Up #137 is for 2026-10-23, which has already closed.");
+
+    // Older puzzle number -> refused as archive.
+    await handleUpdate(makeCtx(tg, SAT_NOON), dm(ben, "Size It Up #130\n\nScore: 410/500"));
+    expect(tg.lastTextTo(ben.id)).toContain("⛔ Size It Up #130 is an older puzzle (from the archive?), so it doesn't count today.");
+  });
 });
 
 describe("results posted in the group", () => {
