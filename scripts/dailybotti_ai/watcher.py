@@ -20,6 +20,7 @@ PROMPT_TEMPLATE = (
     "Uusi dailybotti AI -työ #{job_id} (tyyppi: {kind}, päivä: {target_day}). "
     "Lue ensin projektin AGENTS.md-ohjeet. "
     "Aja sitten /usr/bin/python3 /home/akseli/dailybotti_ai/collect_context.py --job-id {job_id}. "
+    "Noudata kontekstin custom_prompt-tyyliohjetta (jos asetettu) rikkomatta AGENTS.md:n lukittuja ydinsääntöjä. "
     "Tarvittaessa varmista luvut tai tee lisäanalyysi read-only SQL:llä komennolla "
     "/usr/bin/python3 /home/akseli/dailybotti_ai/query_db.py \"SELECT ...\" "
     "(älä koskaan arvaa tai keksi tilastoja päästä). "

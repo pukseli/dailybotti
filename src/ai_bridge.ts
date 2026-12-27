@@ -63,6 +63,96 @@ export async function setAiPrivateOwnerId(db: D1Database, userId: number | null)
   await setSetting(db, "ai_private_owner_id", userId);
 }
 
+export interface CustomPromptEntry {
+  text: string;
+  updatedById: number;
+  updatedByName: string;
+  updatedAt: string;
+}
+
+export const MAX_CUSTOM_PROMPT_LEN = 1000;
+const MAX_PROMPT_HISTORY = 10;
+
+export async function getCustomPrompt(db: D1Database): Promise<CustomPromptEntry | null> {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'ai_custom_prompt'").first<{ value: string }>();
+  if (!row?.value) return null;
+  try {
+    const parsed = JSON.parse(row.value) as Partial<CustomPromptEntry>;
+    if (typeof parsed.text !== "string" || !parsed.text.trim()) return null;
+    return {
+      text: parsed.text.trim(),
+      updatedById: Number(parsed.updatedById) || 0,
+      updatedByName: typeof parsed.updatedByName === "string" ? parsed.updatedByName : "Tuntematon",
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCustomPromptHistory(db: D1Database): Promise<CustomPromptEntry[]> {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'ai_prompt_history'").first<{ value: string }>();
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CustomPromptEntry =>
+        Boolean(item) && typeof item === "object" && typeof item.text === "string" && item.text.trim().length > 0,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function setCustomPrompt(
+  db: D1Database,
+  nextText: string | null,
+  actor: { id: number; name: string },
+  nowIso: string,
+): Promise<{ current: CustomPromptEntry | null; previous: CustomPromptEntry | null }> {
+  const [previous, history] = await Promise.all([getCustomPrompt(db), getCustomPromptHistory(db)]);
+  const nextHistory = previous ? [previous, ...history].slice(0, MAX_PROMPT_HISTORY) : history;
+  const trimmed = nextText !== null ? nextText.trim() : null;
+  const current: CustomPromptEntry | null =
+    trimmed && trimmed.length > 0
+      ? {
+          text: trimmed,
+          updatedById: actor.id,
+          updatedByName: actor.name,
+          updatedAt: nowIso,
+        }
+      : null;
+  await Promise.all([
+    setSetting(db, "ai_custom_prompt", current ? JSON.stringify(current) : null),
+    setSetting(db, "ai_prompt_history", nextHistory.length > 0 ? JSON.stringify(nextHistory) : null),
+  ]);
+  return { current, previous };
+}
+
+export async function restorePreviousPrompt(
+  db: D1Database,
+  actor: { id: number; name: string },
+  nowIso: string,
+): Promise<CustomPromptEntry | null> {
+  const [current, history] = await Promise.all([getCustomPrompt(db), getCustomPromptHistory(db)]);
+  if (history.length === 0) return null;
+  const [target, ...rest] = history;
+  if (!target) return null;
+  const nextHistory = current ? [current, ...rest].slice(0, MAX_PROMPT_HISTORY) : rest;
+  const restored: CustomPromptEntry = {
+    text: target.text,
+    updatedById: actor.id,
+    updatedByName: actor.name,
+    updatedAt: nowIso,
+  };
+  await Promise.all([
+    setSetting(db, "ai_custom_prompt", JSON.stringify(restored)),
+    setSetting(db, "ai_prompt_history", nextHistory.length > 0 ? JSON.stringify(nextHistory) : null),
+  ]);
+  return restored;
+}
+
 export async function getAiStats(db: D1Database): Promise<{
   mode: AiMode;
   counts: Record<AiJobStatus, number>;
@@ -481,11 +571,16 @@ export async function handleAiRequest(request: Request, env: Env, ctx: Ctx): Pro
   const path = url.pathname;
 
   if (path === "/ai/status" && request.method === "GET") {
-    const [stats, ownerId] = await Promise.all([getAiStats(ctx.db), getAiPrivateOwnerId(ctx.db)]);
+    const [stats, ownerId, customPrompt] = await Promise.all([
+      getAiStats(ctx.db),
+      getAiPrivateOwnerId(ctx.db),
+      getCustomPrompt(ctx.db),
+    ]);
     return Response.json({
       ok: true,
       ai_mode: stats.mode,
       ai_private_owner_id: ownerId,
+      has_custom_prompt: Boolean(customPrompt),
       now_iso: ctx.now.toISOString(),
       counts: stats.counts,
       latest_completed: stats.latestCompleted,
@@ -540,8 +635,9 @@ export async function handleAiRequest(request: Request, env: Env, ctx: Ctx): Pro
     const id = Number(jobMatch[1]);
     const job = await ctx.db.prepare("SELECT * FROM ai_jobs WHERE id = ?").bind(id).first<AiJobRow>();
     if (!job) return Response.json({ ok: false, error: "job not found" }, { status: 404 });
-    const [aiMode, recent] = await Promise.all([
+    const [aiMode, customPrompt, recent] = await Promise.all([
       getAiMode(ctx.db),
+      getCustomPrompt(ctx.db),
       ctx.db
         .prepare(
           `SELECT id, kind, target_day, status, completed_at, response_text
@@ -553,7 +649,7 @@ export async function handleAiRequest(request: Request, env: Env, ctx: Ctx): Pro
         .bind(id)
         .all<{ id: number; kind: AiJobKind; target_day: string | null; status: AiJobStatus; completed_at: string | null; response_text: string | null }>(),
     ]);
-    return Response.json({ ok: true, job, ai_mode: aiMode, recent_comments: recent.results });
+    return Response.json({ ok: true, job, ai_mode: aiMode, custom_prompt: customPrompt, recent_comments: recent.results });
   }
 
   const completeMatch = /^\/ai\/jobs\/(\d+)\/complete$/.exec(path);

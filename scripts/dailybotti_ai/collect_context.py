@@ -510,6 +510,7 @@ def main() -> int:
             "context_json": json.loads(job["context_json"]) if job.get("context_json") else None,
         },
         "summary": summary,
+        "custom_prompt": job_resp.get("custom_prompt"),
         "recent_comments": job_resp.get("recent_comments") or [],
         "local_history": common.read_recent_jsonl(common.HISTORY_PATH, limit=5),
     }

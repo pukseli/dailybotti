@@ -361,4 +361,58 @@ describe("ai_bridge", () => {
     expect(sanitizeAiHtml("<b>OK</b> <script>alert(1)</script>", 200)).toBe("<b>OK</b> &lt;script&gt;alert(1)&lt;/script&gt;");
     expect(sanitizeAiHtml("<b>Unclosed bold", 200)).toBe("Unclosed bold");
   });
+
+  it("supports direct group-editable AI persona (/persoona) with append, history, undo, reset, and API exposure", async () => {
+    const tg = new FakeTelegram();
+    await setupGroup(tg);
+    const e = makeEnv();
+    const t0 = "2026-12-27T12:00:00Z";
+
+    // Empty /persoona shows default and editing instructions
+    await handleUpdate(makeCtx(tg, t0), inGroup(anna, "/persoona"));
+    expect(tg.lastTextTo(GROUP)).toContain("Oletuspersoona");
+    expect(tg.lastTextTo(GROUP)).toContain("/persoona lisaa");
+
+    // Set persona directly (any group member can do it)
+    await handleUpdate(makeCtx(tg, t0), inGroup(ben, "/persoona Puhu kuin Mertaranta"));
+    expect(tg.lastTextTo(GROUP)).toContain("Puhu kuin Mertaranta");
+
+    // Append a line
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:01:00Z"), inGroup(chris, "/persoona lisaa Kehu aina Krillion-pelaajia"));
+    expect(tg.lastTextTo(GROUP)).toContain("Puhu kuin Mertaranta\nKehu aina Krillion-pelaajia");
+
+    // Verify GET /ai/jobs/:id exposes custom_prompt
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:02:00Z"), inGroup(anna, "/analyysi kuka johtaa?"));
+    const jobRow = await env.DB.prepare("SELECT id FROM ai_jobs ORDER BY id DESC LIMIT 1").first<{ id: number }>();
+    const jobResp = (await (
+      await handleAiRequest(aiReq(`/ai/jobs/${jobRow!.id}`), e, makeCtx(tg, "2026-12-27T12:02:10Z"))
+    ).json()) as { custom_prompt: { text: string; updatedByName: string } | null };
+    expect(jobResp.custom_prompt?.text).toBe("Puhu kuin Mertaranta\nKehu aina Krillion-pelaajia");
+    expect(jobResp.custom_prompt?.updatedByName).toBe("Chris");
+
+    // History shows previous version with ISO date
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:02:20Z"), inGroup(anna, "/persoona historia"));
+    expect(tg.lastTextTo(GROUP)).toContain("2026-12-27");
+    expect(tg.lastTextTo(GROUP)).toContain("Puhu kuin Mertaranta");
+
+    // Reject too long prompt (> 1000 chars)
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:02:30Z"), inGroup(dan, `/prompt ${"x".repeat(1001)}`));
+    expect(tg.lastTextTo(GROUP)).toContain("liian pitkä");
+
+    // Reset & undo (/persoona palauta)
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:03:00Z"), inGroup(anna, "/persoona reset"));
+    expect(tg.lastTextTo(GROUP)).toContain("palautettiin oletukseen");
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:03:10Z"), inGroup(anna, "/persoona palauta"));
+    expect(tg.lastTextTo(GROUP)).toContain("Kehu aina Krillion-pelaajia");
+
+    // Alias /prompt works too
+    await handleUpdate(makeCtx(tg, "2026-12-27T12:03:20Z"), inGroup(dan, "/prompt Tiivis studioanalyysi"));
+    expect(tg.lastTextTo(GROUP)).toContain("Tiivis studioanalyysi");
+
+    // /ai/status includes has_custom_prompt: true
+    const st = (await (await handleAiRequest(aiReq("/ai/status"), e, makeCtx(tg, "2026-12-27T12:03:30Z"))).json()) as {
+      has_custom_prompt: boolean;
+    };
+    expect(st.has_custom_prompt).toBe(true);
+  });
 });

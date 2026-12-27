@@ -1012,6 +1012,7 @@ export function renderCommands(): string {
     "• <code>/viikko</code> (tai <code>/liiga</code>) – Viikkoliigan tilanne: pisteet, ero kärkeen ja päivät",
     "• <code>/regressio [pelaaja | kärki]</code> – Hajonta- ja outlier-analyysi (myös vastauksena tulosviestiin)",
     "• <code>/analyysi [kysymys]</code> (tai <code>@botti</code>) – AI-pelianalyytikko (ei viestihistoriaa)",
+    "• <code>/persoona [ohje | lisaa | palauta | reset]</code> – Muokkaa AI:n persoonaa",
     "• <code>/animepiste</code> – Animepisteet ja animetietoisuuden tilanne UwU",
     "• <code>/dashboard</code> (tai <code>/tilastot</code>) – Linkki tilastodashboardiin ja sen viimeisin päivitysaika",
     "",

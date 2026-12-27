@@ -42,8 +42,13 @@ import {
   getAiMode,
   getAiPrivateOwnerId,
   getAiStats,
+  getCustomPrompt,
+  getCustomPromptHistory,
+  MAX_CUSTOM_PROMPT_LEN,
   parseBotMention,
+  restorePreviousPrompt,
   setAiMode,
+  setCustomPrompt,
   type AiMode,
 } from "./ai_bridge";
 import { dayIsClosed, EXPECTED_PLAYERS, isGroupMember, reply, send, sendToGroup, today, tryCall, type Ctx } from "./chat";
@@ -911,6 +916,12 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
       await analystCommand(ctx, msg, user, q, settings);
       return;
     }
+    case "persoona":
+    case "prompt":
+    case "prompti":
+    case "tyyli":
+      await persoonaCommand(ctx, msg, user, msg.text ?? msg.caption ?? "", settings);
+      return;
     case "ai":
       await aiAdminCommand(ctx, msg, user, msg.text ?? msg.caption ?? "", settings);
       return;
@@ -1061,6 +1072,14 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
       if (msg.from && !msg.sender_chat) {
         const q = (msg.text ?? msg.caption ?? "").replace(/^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?\s*/i, "").trim();
         await analystCommand(ctx, msg, msg.from, q, settings);
+      }
+      return;
+    case "persoona":
+    case "prompt":
+    case "prompti":
+    case "tyyli":
+      if (msg.from && !msg.sender_chat) {
+        await persoonaCommand(ctx, msg, msg.from, msg.text ?? msg.caption ?? "", settings);
       }
       return;
     case "ai":
@@ -1850,6 +1869,146 @@ async function analystCommand(
     promptText: promptText.slice(0, 600),
     nowIso: ctx.now.toISOString(),
   });
+}
+
+async function persoonaCommand(
+  ctx: Ctx,
+  msg: Message,
+  user: User,
+  rawText: string,
+  settings: Settings,
+): Promise<void> {
+  if (msg.chat.type === "private") {
+    if (settings.groupChatId === null) {
+      await reply(ctx, msg, "Botti ei ole vielä yhdistetty ryhmään.");
+      return;
+    }
+    if (!(await isGroupMember(ctx, settings.groupChatId, user.id))) {
+      await reply(ctx, msg, "Vain ryhmän jäsenet voivat muokata AI:n persoonaa.");
+      return;
+    }
+  }
+
+  const arg = rawText.replace(/^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?\s*/i, "").trim();
+  const actorName = await playerName(ctx, user);
+  const nowIso = ctx.now.toISOString();
+
+  if (!arg) {
+    const current = await getCustomPrompt(ctx.db);
+    const lines = ["🎭 <b>AI-analyytikon persoona</b>"];
+    if (current) {
+      const dateStr = current.updatedAt ? current.updatedAt.slice(0, 10) : "-";
+      lines.push(
+        `<blockquote>${escapeHtml(current.text)}</blockquote>`,
+        `<i>Muokannut: ${escapeHtml(current.updatedByName)} (${dateStr})</i>`,
+      );
+    } else {
+      lines.push("<i>Oletuspersoona käytössä: asiantunteva urheilustudio + kevyt kaveriporukan piikittely.</i>");
+    }
+    lines.push(
+      "",
+      "<b>Muokkaus:</b>",
+      `• <code>/persoona &lt;ohje&gt;</code> – korvaa tyyliohjeen (max ${MAX_CUSTOM_PROMPT_LEN} merkkiä)`,
+      "• <code>/persoona lisaa &lt;rivi&gt;</code> – lisää uuden rivin nykyiseen ohjeeseen",
+      "• <code>/persoona palauta</code> – palauttaa edellisen version",
+      "• <code>/persoona historia</code> – näyttää viimeisimmät versiot",
+      "• <code>/persoona reset</code> – palauttaa oletuspersoonan",
+      "",
+      "<i>Lukitut ydinsäännöt pysyvät aina voimassa: vain pelidata (ei viestihistoriaa), faktapohjaiset luvut ja ISO-8601 (YYYY-MM-DD) -päivämäärät.</i>",
+    );
+    await reply(ctx, msg, lines.join("\n"));
+    return;
+  }
+
+  const lower = arg.toLowerCase();
+  if (lower === "reset" || lower === "nollaa" || lower === "oletus") {
+    await setCustomPrompt(ctx.db, null, { id: user.id, name: actorName }, nowIso);
+    await reply(
+      ctx,
+      msg,
+      "♻️ AI:n persoona palautettiin oletukseen. Edellisen ohjeen saat takaisin komennolla <code>/persoona palauta</code>.",
+    );
+    return;
+  }
+
+  if (lower === "historia" || lower === "history") {
+    const [current, history] = await Promise.all([getCustomPrompt(ctx.db), getCustomPromptHistory(ctx.db)]);
+    const lines = ["📜 <b>Persoonan muutoshistoria</b>"];
+    if (current) {
+      const preview = current.text.length > 120 ? `${current.text.slice(0, 119).trimEnd()}…` : current.text;
+      lines.push(`• <b>Nykyinen</b> (${current.updatedAt.slice(0, 10)}, ${escapeHtml(current.updatedByName)}): ${escapeHtml(preview)}`);
+    } else {
+      lines.push("• <b>Nykyinen:</b> Oletuspersoona");
+    }
+    if (history.length === 0) {
+      lines.push("<i>Ei aiempia versioita.</i>");
+    } else {
+      for (const h of history.slice(0, 5)) {
+        const preview = h.text.length > 120 ? `${h.text.slice(0, 119).trimEnd()}…` : h.text;
+        lines.push(`• ${h.updatedAt.slice(0, 10)} (${escapeHtml(h.updatedByName)}): ${escapeHtml(preview)}`);
+      }
+    }
+    lines.push("", "Palauta edellinen: <code>/persoona palauta</code>");
+    await reply(ctx, msg, lines.join("\n"));
+    return;
+  }
+
+  if (lower === "palauta" || lower === "undo") {
+    const restored = await restorePreviousPrompt(ctx.db, { id: user.id, name: actorName }, nowIso);
+    if (!restored) {
+      await reply(ctx, msg, "Ei aiempaa persoonaversiota palautettavaksi.");
+      return;
+    }
+    await reply(
+      ctx,
+      msg,
+      `↩️ Edellinen persoona palautettu:\n<blockquote>${escapeHtml(restored.text)}</blockquote>`,
+    );
+    return;
+  }
+
+  const appendMatch = /^(?:lisaa|lisää|add)(?:\s+([\s\S]+))?$/i.exec(arg);
+  if (appendMatch) {
+    const addition = (appendMatch[1] ?? "").trim();
+    if (!addition) {
+      await reply(ctx, msg, "Käyttö: <code>/persoona lisaa &lt;ohjerivi&gt;</code>");
+      return;
+    }
+    const existing = await getCustomPrompt(ctx.db);
+    const combined = existing ? `${existing.text}\n${addition}` : addition;
+    if (combined.length > MAX_CUSTOM_PROMPT_LEN) {
+      await reply(
+        ctx,
+        msg,
+        `Tyyliohje ylittäisi ${MAX_CUSTOM_PROMPT_LEN} merkin rajan (${combined.length} merkkiä). Tiivistä tai korvaa se komennolla <code>/persoona &lt;uusi ohje&gt;</code>.`,
+      );
+      return;
+    }
+    await setCustomPrompt(ctx.db, combined, { id: user.id, name: actorName }, nowIso);
+    await reply(
+      ctx,
+      msg,
+      `✅ Lisättiin rivi AI:n persoonaan (${combined.length}/${MAX_CUSTOM_PROMPT_LEN} merkkiä):\n<blockquote>${escapeHtml(combined)}</blockquote>`,
+    );
+    return;
+  }
+
+  const setMatch = /^aseta\s+([\s\S]+)$/i.exec(arg);
+  const nextText = (setMatch ? setMatch[1] : arg)!.trim();
+  if (nextText.length > MAX_CUSTOM_PROMPT_LEN) {
+    await reply(
+      ctx,
+      msg,
+      `Tyyliohje on liian pitkä (${nextText.length} > ${MAX_CUSTOM_PROMPT_LEN} merkkiä). Tiivistä tekstiä.`,
+    );
+    return;
+  }
+  await setCustomPrompt(ctx.db, nextText, { id: user.id, name: actorName }, nowIso);
+  await reply(
+    ctx,
+    msg,
+    `✅ AI:n persoona päivitetty (${nextText.length}/${MAX_CUSTOM_PROMPT_LEN} merkkiä, voimassa seuraavasta vastauksesta alkaen):\n<blockquote>${escapeHtml(nextText)}</blockquote>\n<i>Peru muutos: <code>/persoona palauta</code> · Oletus: <code>/persoona reset</code></i>`,
+  );
 }
 
 async function aiAdminCommand(
