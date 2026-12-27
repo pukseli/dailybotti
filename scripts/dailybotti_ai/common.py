@@ -27,8 +27,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "timezone": "Europe/Helsinki",
     "poll_interval_sec": 30,
     "dry_run": True,
-    "max_runs_per_hour": 10,
-    "max_runs_per_day": 30,
+    "max_runs_per_hour": 40,
+    "max_runs_per_day": 40,
     "enabled_kinds": [
         "day_finalized",
         "league_closed",

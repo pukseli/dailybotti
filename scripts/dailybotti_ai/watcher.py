@@ -53,8 +53,8 @@ def check_and_record_rate_limit(
     wstate: dict[str, Any],
 ) -> tuple[bool, str | None]:
     """Check sliding 1h and 24h Antigravity trigger budgets. Records timestamp if allowed."""
-    max_hour = int(cfg.get("max_runs_per_hour", 10))
-    max_day = int(cfg.get("max_runs_per_day", 30))
+    max_hour = int(cfg.get("max_runs_per_hour", 40))
+    max_day = int(cfg.get("max_runs_per_day", 40))
 
     raw_ts = wstate.get("trigger_timestamps")
     timestamps: list[float] = [float(t) for t in raw_ts if isinstance(t, (int, float))] if isinstance(raw_ts, list) else []

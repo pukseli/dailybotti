@@ -236,7 +236,7 @@ export async function checkAnalystCooldown(
   db: D1Database,
   chatId: number,
   now: Date,
-  cooldownMs = 180_000,
+  cooldownMs = 60_000,
 ): Promise<{ allowed: boolean; waitSec: number; activeJob: boolean }> {
   const staleCutoffIso = new Date(now.getTime() - CLAIM_TIMEOUT_MS).toISOString();
   const active = await db

@@ -1845,7 +1845,7 @@ async function analystCommand(
       return;
     }
   }
-  const cooldownMs = msg.chat.type === "private" ? 30_000 : 180_000;
+  const cooldownMs = msg.chat.type === "private" ? 30_000 : 60_000;
   const cd = await checkAnalystCooldown(ctx.db, msg.chat.id, ctx.now, cooldownMs);
   if (!cd.allowed) {
     const text = cd.activeJob
