@@ -5,6 +5,7 @@ import {
   parseBotMention,
   sanitizeAiHtml,
   setAiMode,
+  setAiPrivateOwnerId,
   type AiJobRow,
 } from "../src/ai_bridge";
 import { finalizeDay, handleUpdate } from "../src/bot";
@@ -20,6 +21,7 @@ import {
   ben,
   chris,
   dan,
+  dm,
   eralyShare,
   inGroup,
   krillionShare,
@@ -194,6 +196,47 @@ describe("ai_bridge", () => {
     rows = await env.DB.prepare("SELECT * FROM ai_jobs ORDER BY id").all<AiJobRow>();
     expect(rows.results).toHaveLength(2);
     expect(rows.results[1]?.prompt_text).toBe("vertaa pelaajia");
+  });
+
+  it("allows DM @mention and /analyysi ONLY for the owner, while other players can still use group chat", async () => {
+    const tg = new FakeTelegram();
+    await setupGroup(tg);
+    await setAiPrivateOwnerId(env.DB, anna.id);
+    const t0 = "2026-12-27T12:00:00Z";
+
+    // Plain DM without mention still goes to privateResults (no ai_job)
+    await handleUpdate(makeCtx(tg, t0), dm(anna, "Kuka johtaa animepisteitä?"));
+    let rows = await env.DB.prepare("SELECT * FROM ai_jobs").all<AiJobRow>();
+    expect(rows.results).toHaveLength(0);
+    expect(tg.lastTextTo(anna.id)).toContain("didn't find");
+
+    // Non-owner (ben) is rejected in DM for BOTH @mention and /analyysi
+    const benMentionDm = dm(ben, `@${BOT_USERNAME} kerro tilastot`);
+    benMentionDm.message!.entities = [{ type: "mention", offset: 0, length: BOT_USERNAME.length + 1 }];
+    await handleUpdate(makeCtx(tg, t0), benMentionDm);
+    expect(tg.lastTextTo(ben.id)).toContain("omistajalle");
+    await handleUpdate(makeCtx(tg, t0), dm(ben, "/analyysi kerro tilastot"));
+    expect(tg.lastTextTo(ben.id)).toContain("omistajalle");
+    rows = await env.DB.prepare("SELECT * FROM ai_jobs").all<AiJobRow>();
+    expect(rows.results).toHaveLength(0);
+
+    // Owner (anna) succeeds with explicit @mention in DM
+    const mentionDm = dm(anna, `@${BOT_USERNAME} kuka johtaa animepisteitä?`);
+    mentionDm.message!.entities = [{ type: "mention", offset: 0, length: BOT_USERNAME.length + 1 }];
+    await handleUpdate(makeCtx(tg, t0), mentionDm);
+    rows = await env.DB.prepare("SELECT * FROM ai_jobs").all<AiJobRow>();
+    expect(rows.results).toHaveLength(1);
+    expect(rows.results[0]?.kind).toBe("analyst_query");
+    expect(rows.results[0]?.chat_id).toBe(anna.id);
+    expect(rows.results[0]?.prompt_text).toBe("kuka johtaa animepisteitä?");
+    expect(tg.lastTextTo(anna.id)).toContain("Analysoidaan pelidataa");
+
+    // Non-owner (ben) can still use /analyysi in the group chat
+    await handleUpdate(makeCtx(tg, t0), inGroup(ben, "/analyysi ryhmäkysymys"));
+    rows = await env.DB.prepare("SELECT * FROM ai_jobs ORDER BY id").all<AiJobRow>();
+    expect(rows.results).toHaveLength(2);
+    expect(rows.results[1]?.chat_id).toBe(GROUP);
+    expect(rows.results[1]?.prompt_text).toBe("ryhmäkysymys");
   });
 
   it("enqueues day_finalized and league_closed jobs idempotently, respecting ai_mode='off'", async () => {

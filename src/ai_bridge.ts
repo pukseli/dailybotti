@@ -52,6 +52,17 @@ export async function setAiMode(db: D1Database, mode: AiMode): Promise<void> {
   await setSetting(db, "ai_mode", mode);
 }
 
+export async function getAiPrivateOwnerId(db: D1Database): Promise<number | null> {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'ai_private_owner_id'").first<{ value: string }>();
+  if (!row?.value) return null;
+  const num = Number(row.value.trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+export async function setAiPrivateOwnerId(db: D1Database, userId: number | null): Promise<void> {
+  await setSetting(db, "ai_private_owner_id", userId);
+}
+
 export async function getAiStats(db: D1Database): Promise<{
   mode: AiMode;
   counts: Record<AiJobStatus, number>;
@@ -470,10 +481,11 @@ export async function handleAiRequest(request: Request, env: Env, ctx: Ctx): Pro
   const path = url.pathname;
 
   if (path === "/ai/status" && request.method === "GET") {
-    const stats = await getAiStats(ctx.db);
+    const [stats, ownerId] = await Promise.all([getAiStats(ctx.db), getAiPrivateOwnerId(ctx.db)]);
     return Response.json({
       ok: true,
       ai_mode: stats.mode,
+      ai_private_owner_id: ownerId,
       now_iso: ctx.now.toISOString(),
       counts: stats.counts,
       latest_completed: stats.latestCompleted,

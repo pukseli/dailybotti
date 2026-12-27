@@ -40,6 +40,7 @@ import {
   checkAnalystCooldown,
   enqueueAiJob,
   getAiMode,
+  getAiPrivateOwnerId,
   getAiStats,
   parseBotMention,
   setAiMode,
@@ -213,6 +214,13 @@ export async function handleUpdate(ctx: Ctx, update: Update): Promise<void> {
     }
     if (command.kind === "command") return privateCommand(ctx, msg, msg.from, command.name, settings);
     if (await handleMattoText(ctx, msg, msg.from, text, settings)) return;
+    if (parseResults(text).results.length === 0) {
+      const mentionPrompt = parseBotMention(msg, settings.botUsername);
+      if (mentionPrompt !== null) {
+        await analystCommand(ctx, msg, msg.from, mentionPrompt, settings);
+        return;
+      }
+    }
     return privateResults(ctx, msg, msg.from, text, settings);
   }
 
@@ -1797,8 +1805,24 @@ async function analystCommand(
       await reply(ctx, msg, "Botti ei ole vielä yhdistetty ryhmään.");
       return;
     }
-    if (!(await isGroupMember(ctx, settings.groupChatId, user.id))) {
-      await reply(ctx, msg, "Vain ryhmän jäsenet voivat käyttää AI-analyytikkoa.");
+    const ownerId = await getAiPrivateOwnerId(ctx.db);
+    let isOwner = false;
+    if (ownerId !== null) {
+      isOwner = user.id === ownerId;
+    } else {
+      try {
+        const m = await ctx.tg.call<ChatMember>("getChatMember", { chat_id: settings.groupChatId, user_id: user.id });
+        isOwner = m.status === "creator";
+      } catch {
+        isOwner = false;
+      }
+    }
+    if (!isOwner) {
+      await reply(
+        ctx,
+        msg,
+        "AI-analyytikon privakeskustelu on rajattu vain botin omistajalle. Ryhmässä voit kysyä komennolla /analyysi tai mainitsemalla botin.",
+      );
       return;
     }
   }
