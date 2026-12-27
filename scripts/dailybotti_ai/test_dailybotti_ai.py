@@ -120,12 +120,18 @@ class TestSnapshotAndQuery(unittest.TestCase):
 
 
 class TestPublishAndWatcher(unittest.TestCase):
-    def test_publish_respects_dry_run_and_iso_dates(self) -> None:
+    def test_publish_respects_dry_run_and_style_rules(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             hist = Path(td) / "history.jsonl"
             cfg = dict(common.DEFAULT_CONFIG, dry_run=True)
             res = publish_comment.publish(
-                {"job_id": 7, "kind": "day_finalized", "action": "post", "html": "<b>Hyvä päivä</b> 2026-12-27", "summary_fi": "ok"},
+                {
+                    "job_id": 7,
+                    "kind": "day_finalized",
+                    "action": "post",
+                    "html": "🔥 Hyvä päivä 2026-12-27! Tulos oli tiukka 5-1 voitto.",
+                    "summary_fi": "ok",
+                },
                 cfg=cfg,
                 dry_run_local=True,
                 history_path=hist,
@@ -135,13 +141,63 @@ class TestPublishAndWatcher(unittest.TestCase):
             self.assertEqual(len(lines), 1)
             self.assertEqual(json.loads(lines[0])["effective_action"], "dry_run")
 
-            with self.assertRaises(ValueError):
-                publish_comment.publish(
-                    {"job_id": 8, "kind": "day_finalized", "action": "post", "html": "Päivä 27.12.2026"},
-                    cfg=cfg,
-                    dry_run_local=True,
-                    history_path=hist,
-                )
+            # Reject non-ISO date, bold tags, and bullet lists
+            for bad_html in (
+                "Päivä 27.12.2026",
+                "<b>Lihavoitu</b> 2026-12-27",
+                "Yhteenveto 2026-12-27\n• Eka kohta",
+                "Yhteenveto 2026-12-27\n- Eka kohta",
+            ):
+                with self.assertRaises(ValueError, msg=bad_html):
+                    publish_comment.publish(
+                        {"job_id": 8, "kind": "day_finalized", "action": "post", "html": bad_html},
+                        cfg=cfg,
+                        dry_run_local=True,
+                        history_path=hist,
+                    )
+
+    def test_cleanup_finished_conversations_only_touches_dailybotti_ai(self) -> None:
+        calls: list[tuple[str, dict]] = []
+
+        def fake_ag(_port, _csrf, method, payload):
+            calls.append((method, payload))
+            if method == "ListConversations":
+                return {
+                    "conversations": [
+                        {
+                            "id": "conv-idle-db",
+                            "metadata": {"tags": ["dailybotti-ai", "analyst_query"]},
+                            "annotations": {"archived": True},
+                            "state": {"runState": "RUN_STATE_IDLE"},
+                        },
+                        {
+                            "id": "conv-running-db",
+                            "metadata": {"tags": ["dailybotti-ai", "day_finalized"]},
+                            "annotations": {"archived": False},
+                            "state": {"runState": "RUN_STATE_RUNNING"},
+                        },
+                        {
+                            "id": "conv-idle-shv",
+                            "metadata": {"tags": ["sahkonhintavahti", "scheduled_0515"]},
+                            "annotations": {"archived": False},
+                            "state": {"runState": "RUN_STATE_IDLE"},
+                        },
+                    ]
+                }
+            return {}
+
+        stats = watcher.cleanup_finished_conversations(
+            ag_req_fn=fake_ag,
+            discover_fn=lambda: (12345, "tok"),
+        )
+        self.assertEqual(stats, {"deleted": 1, "archived": 1})
+        self.assertIn(("DeleteConversation", {"conversationId": "conv-idle-db"}), calls)
+        self.assertIn(
+            ("UpdateConversation", {"conversationId": "conv-running-db", "annotations": {"archived": True}}),
+            calls,
+        )
+        # Never touch sahkonhintavahti!
+        self.assertFalse(any("conv-idle-shv" in json.dumps(p) for _, p in calls))
 
     def test_watcher_rate_limit_and_trigger(self) -> None:
         with tempfile.TemporaryDirectory() as td:

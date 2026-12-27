@@ -36,8 +36,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "imitation_closed",
         "analyst_query",
     ],
-    "max_comment_chars": 1500,
-    "max_analyst_chars": 3500,
+    "max_comment_chars": 900,
+    "max_analyst_chars": 1200,
     "antigravity_model": "flash",
     "antigravity_project_id": "d4117b07-71a1-4b07-8a1e-da117b077101",
 }
@@ -169,6 +169,17 @@ def validate_iso_dates(text: str) -> list[str]:
         for m in pattern.finditer(plain):
             hits.append(f"{label}: '{m.group(0)}' (käytä ISO-8601 muotoa YYYY-MM-DD)")
     return hits
+
+
+def validate_style_rules(text: str) -> list[str]:
+    """Enforce tight, no-bold, no-bullet style rules for Telegram messages."""
+    errors: list[str] = []
+    if re.search(r"</?b\b", text or "", re.IGNORECASE):
+        errors.append("EI lihavointia (<b> / </b> -tageja) — käytä puhdasta tekstiä ja emojeja")
+    plain = re.sub(r"<[^>]+>", "", text or "")
+    if re.search(r"(?m)^\s*(?:[•●▪◦]|[-*]\s+)", plain):
+        errors.append("EI bullet-listoja (•, -, *) — kirjoita lyhyet ja tiiviit virkkeet")
+    return errors
 
 
 class _TelegramHtmlValidator(html.parser.HTMLParser):

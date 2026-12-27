@@ -24,7 +24,7 @@ PROMPT_TEMPLATE = (
     "Tarvittaessa varmista luvut tai tee lisäanalyysi read-only SQL:llä komennolla "
     "/usr/bin/python3 /home/akseli/dailybotti_ai/query_db.py \"SELECT ...\" "
     "(älä koskaan arvaa tai keksi tilastoja päästä). "
-    "Kirjoita lopuksi suomenkielinen Telegram HTML -kommentti (kaikki päivämäärät AINA ISO-8601 muodossa YYYY-MM-DD!) "
+    "Kirjoita lyhyt, tiukka ja tehokas suomenkielinen vastaus (2-5 virkettä, emojeja saa käyttää, EI bullet-listoja, EI <b>-lihavointia, kaikki päivämäärät ISO-8601 YYYY-MM-DD) "
     "ja julkaise se ajamalla /usr/bin/python3 /home/akseli/dailybotti_ai/publish_comment.py --stdin "
     "JSON-muodossa: {{\"job_id\":{job_id},\"kind\":\"{kind}\",\"action\":\"post\",\"html\":\"...\",\"summary_fi\":\"...\"}}. "
     "Lopeta 1-2 rivin kuittaukseen."
@@ -75,6 +75,23 @@ def check_and_record_rate_limit(
     return True, None
 
 
+def _ag_request(http_port: int, csrf: str, method: str, payload: dict[str, Any], timeout: int = 15) -> dict[str, Any]:
+    url = f"http://127.0.0.1:{http_port}/product.v1.ConversationService/{method}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
+
+
 def trigger_antigravity_job(job: dict[str, Any], cfg: dict[str, Any]) -> str:
     http_port, csrf = _discover_antigravity_server()
     project_id = str(cfg.get("antigravity_project_id", "")).strip()
@@ -92,22 +109,60 @@ def trigger_antigravity_job(job: dict[str, Any], cfg: dict[str, Any]) -> str:
     if project_id:
         body["projectId"] = project_id
 
-    url = f"http://127.0.0.1:{http_port}/product.v1.ConversationService/CreateConversation"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Connect-Protocol-Version": "1",
-            "x-antigravity-csrf-token": csrf,
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        result = json.loads(resp.read().decode("utf-8"))
+    result = _ag_request(http_port, csrf, "CreateConversation", body)
     conv_id = str((result.get("conversation") or {}).get("id") or "")
     print(f"[INFO] Triggered Antigravity job #{job_id} ({kind}): conv_id={conv_id}", flush=True)
+    if conv_id:
+        try:
+            _ag_request(
+                http_port,
+                csrf,
+                "UpdateConversation",
+                {"conversationId": conv_id, "annotations": {"archived": True}},
+                timeout=10,
+            )
+        except Exception as exc:
+            print(f"[WARN] Failed to archive conversation {conv_id}: {exc}", flush=True)
     return conv_id
+
+
+def cleanup_finished_conversations(ag_req_fn: Any = None, discover_fn: Any = None) -> dict[str, int]:
+    """Archive running and delete finished conversations tagged 'dailybotti-ai'."""
+    discover = discover_fn or _discover_antigravity_server
+    ag_req = ag_req_fn or _ag_request
+    http_port, csrf = discover()
+    res = ag_req(
+        http_port,
+        csrf,
+        "ListConversations",
+        {"pageSize": 50, "tags": ["dailybotti-ai"], "includeArchived": True},
+    )
+    convs = res.get("conversations") or []
+    stats = {"deleted": 0, "archived": 0}
+    for c in convs:
+        meta = c.get("metadata") or {}
+        tags = meta.get("tags") or []
+        # Safety check: never touch sahkonhintavahti or any unrelated conversation.
+        if "dailybotti-ai" not in tags:
+            continue
+        conv_id = str(c.get("id") or "")
+        if not conv_id:
+            continue
+        run_state = str((c.get("state") or {}).get("runState") or "")
+        archived = bool((c.get("annotations") or {}).get("archived"))
+        if run_state == "RUN_STATE_IDLE":
+            ag_req(http_port, csrf, "DeleteConversation", {"conversationId": conv_id})
+            print(f"[INFO] Deleted finished conversation {conv_id}", flush=True)
+            stats["deleted"] += 1
+        elif not archived:
+            ag_req(
+                http_port,
+                csrf,
+                "UpdateConversation",
+                {"conversationId": conv_id, "annotations": {"archived": True}},
+            )
+            stats["archived"] += 1
+    return stats
 
 
 def _report_job_status(env: dict[str, str], job_id: int, action: str, error_text: str) -> None:
@@ -129,10 +184,18 @@ def run_once(
     now_ts: float | None = None,
     state_path: Path = common.WATCHER_STATE_PATH,
     trigger_fn: Any = None,
+    cleanup_fn: Any = None,
 ) -> str:
     cfg = cfg if cfg is not None else common.load_config()
     env = env if env is not None else common.load_env()
     ts = time.time() if now_ts is None else now_ts
+
+    if cleanup_fn is not None or trigger_fn is None:
+        try:
+            cleaner = cleanup_fn or cleanup_finished_conversations
+            cleaner()
+        except Exception as exc:
+            print(f"[WARN] Conversation cleanup failed: {exc}", flush=True)
 
     resp = common.api_request(env, "/ai/jobs/next", method="GET", timeout=15)
     job = resp.get("job") if isinstance(resp, dict) else None

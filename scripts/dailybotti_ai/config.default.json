@@ -11,8 +11,8 @@
     "imitation_closed",
     "analyst_query"
   ],
-  "max_comment_chars": 1500,
-  "max_analyst_chars": 3500,
+  "max_comment_chars": 900,
+  "max_analyst_chars": 1200,
   "antigravity_model": "flash",
   "antigravity_project_id": "d4117b07-71a1-4b07-8a1e-da117b077101"
 }

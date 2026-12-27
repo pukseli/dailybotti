@@ -33,11 +33,14 @@ def validate_payload(payload: dict[str, Any], cfg: dict[str, Any], is_analyst: b
     if not html_text:
         raise ValueError("html-kenttä on pakollinen kun action == 'post'")
 
-    max_chars = int(cfg.get("max_analyst_chars", 3500)) if is_analyst else int(cfg.get("max_comment_chars", 1500))
+    max_chars = int(cfg.get("max_analyst_chars", 1200)) if is_analyst else int(cfg.get("max_comment_chars", 900))
     if len(html_text) > max_chars:
         raise ValueError(f"html on liian pitkä ({len(html_text)} > {max_chars} merkkiä). Tiivistä tekstiä.")
 
     common.validate_telegram_html(html_text)
+    style_errors = common.validate_style_rules(html_text)
+    if style_errors:
+        raise ValueError("Tyylisääntörikkomus: " + "; ".join(style_errors))
     date_errors = common.validate_iso_dates(html_text)
     if date_errors:
         raise ValueError("Päivämäärät täytyy aina olla ISO-8601 (YYYY-MM-DD): " + "; ".join(date_errors))
