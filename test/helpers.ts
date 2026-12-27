@@ -164,6 +164,7 @@ export async function resetDb(): Promise<void> {
   await env.DB.batch(
     // Children before parents: D1 enforces the foreign keys.
     [
+      "ai_jobs",
       "matto_removal_votes",
       "matto_removal_polls",
       "matto_removed_characters",

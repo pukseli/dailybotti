@@ -8,6 +8,7 @@ on:
     paths-ignore:
       - "dashboard/**"
       - ".github/workflows/dashboard.yml"
+      - "scripts/dailybotti_ai/**"
   workflow_dispatch:
 
 # Two quick pushes deploy one after the other, never at the same time.

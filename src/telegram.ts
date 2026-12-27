@@ -16,6 +16,12 @@ export interface Chat {
   title?: string;
 }
 
+export interface MessageEntity {
+  type: string;
+  offset: number;
+  length: number;
+}
+
 export interface Message {
   message_id: number;
   message_thread_id?: number;
@@ -25,6 +31,7 @@ export interface Message {
   chat: Chat;
   text?: string;
   caption?: string;
+  entities?: MessageEntity[];
   reply_to_message?: Message;
   migrate_to_chat_id?: number;
   /** Recordings: a voice message, an audio file or a round video message. */

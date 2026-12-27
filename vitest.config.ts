@@ -14,6 +14,7 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             TELEGRAM_BOT_TOKEN: "test-token",
             WEBHOOK_SECRET: "test-secret-0123456789",
+            AI_API_SECRET: "test-ai-secret-0123456789",
           },
         },
       }),

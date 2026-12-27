@@ -4,6 +4,7 @@
 // Placements use category "matto" and never feed the daily overall score.
 
 import { dayIsClosed, isGroupMember, reply, sendToGroup, today, tryCall, type Ctx } from "./chat";
+import { enqueueAiJob } from "./ai_bridge";
 import { allPlayers, savePlacements, upsertPlayer, type Settings } from "./db";
 import { displayNames, escapeHtml, fit, shamePlaceMark } from "./render";
 import { placeMark, rank } from "./scoring";
@@ -1670,7 +1671,7 @@ async function closeMatto(ctx: Ctx, settings: Settings, day: string, cancelled: 
 
   const names = displayNames(players);
   const labels = await labelMap(finished);
-  await sendToGroup(
+  const sent = await sendToGroup(
     ctx,
     settings,
     renderResults({
@@ -1685,6 +1686,22 @@ async function closeMatto(ctx: Ctx, settings: Settings, day: string, cancelled: 
       roster: updatedRoster,
     }),
   );
+
+  if (!isTest) {
+    try {
+      await enqueueAiJob(ctx.db, {
+        eventKey: `matto_closed:${day}`,
+        kind: "matto_closed",
+        targetDay: day,
+        chatId: settings.groupChatId!,
+        threadId: settings.groupThreadId,
+        replyToMessageId: sent.message_id,
+        nowIso: ctx.now.toISOString(),
+      });
+    } catch (err) {
+      console.warn("matto_closed ai job enqueue failed", err);
+    }
+  }
 
   await postRemovalVote(ctx, settings, day);
 

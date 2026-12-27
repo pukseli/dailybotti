@@ -7,6 +7,7 @@
 // before it are worked out quietly, so the history fills in without a flood of posts), and league_closed_through,
 // the Monday of the last season that has been closed.
 
+import { enqueueAiJob } from "./ai_bridge";
 import { dayIsClosed, sendToGroup, today, type Ctx } from "./chat";
 import { allPlayers, getDay, resultsForDay, savePlacements, setSetting, type Settings } from "./db";
 import { GAMES } from "./games";
@@ -194,7 +195,20 @@ async function closeSeason(ctx: Ctx, settings: Settings, monday: string, announc
   );
   if (!announce || rows.length === 0) return;
   const names = displayNames(await allPlayers(ctx.db));
-  await sendToGroup(ctx, settings, renderSeasonEnd(monday, rows, names));
+  const sent = await sendToGroup(ctx, settings, renderSeasonEnd(monday, rows, names));
+  try {
+    await enqueueAiJob(ctx.db, {
+      eventKey: `league_closed:${monday}`,
+      kind: "league_closed",
+      targetDay: monday,
+      chatId: settings.groupChatId!,
+      threadId: settings.groupThreadId,
+      replyToMessageId: sent.message_id,
+      nowIso: ctx.now.toISOString(),
+    });
+  } catch (err) {
+    console.warn("league_closed ai job enqueue failed", err);
+  }
 }
 
 /** Runs every minute after the podiums: closes each season once its Sunday has closed and has its podium. */

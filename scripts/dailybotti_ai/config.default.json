@@ -1,0 +1,18 @@
+{
+  "timezone": "Europe/Helsinki",
+  "poll_interval_sec": 30,
+  "dry_run": true,
+  "max_runs_per_hour": 10,
+  "max_runs_per_day": 30,
+  "enabled_kinds": [
+    "day_finalized",
+    "league_closed",
+    "matto_closed",
+    "imitation_closed",
+    "analyst_query"
+  ],
+  "max_comment_chars": 1500,
+  "max_analyst_chars": 3500,
+  "antigravity_model": "flash",
+  "antigravity_project_id": "d4117b07-71a1-4b07-8a1e-da117b077101"
+}

@@ -36,6 +36,15 @@ import {
   type VoteMode,
   type VoteState,
 } from "./db";
+import {
+  checkAnalystCooldown,
+  enqueueAiJob,
+  getAiMode,
+  getAiStats,
+  parseBotMention,
+  setAiMode,
+  type AiMode,
+} from "./ai_bridge";
 import { dayIsClosed, EXPECTED_PLAYERS, isGroupMember, reply, send, sendToGroup, today, tryCall, type Ctx } from "./chat";
 
 export { EXPECTED_PLAYERS };
@@ -239,7 +248,16 @@ export async function handleUpdate(ctx: Ctx, update: Update): Promise<void> {
     await handleAnimeAward(ctx, msg, msg.from, animeTrigger);
     return;
   }
-  return groupResults(ctx, msg, msg.from, text, settings);
+  const parsedForGroup = parseResults(text);
+  if (parsedForGroup.results.length > 0) {
+    return groupResults(ctx, msg, msg.from, text, settings, parsedForGroup);
+  }
+  const mentionPrompt = parseBotMention(msg, settings.botUsername);
+  if (mentionPrompt !== null) {
+    await analystCommand(ctx, msg, msg.from, mentionPrompt, settings);
+    return;
+  }
+  return;
 }
 
 // ---------- commands ----------
@@ -879,6 +897,15 @@ async function privateCommand(ctx: Ctx, msg: Message, user: User, name: string, 
     case "regressio":
       await regressioAction(ctx, msg, user, msg.text ?? msg.caption ?? "");
       return;
+    case "analyysi":
+    case "analysoi": {
+      const q = (msg.text ?? msg.caption ?? "").replace(/^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?\s*/i, "").trim();
+      await analystCommand(ctx, msg, user, q, settings);
+      return;
+    }
+    case "ai":
+      await aiAdminCommand(ctx, msg, user, msg.text ?? msg.caption ?? "", settings);
+      return;
     case "ehdota":
       await suggestCommand(ctx, msg, user, settings);
       return;
@@ -1020,6 +1047,16 @@ async function groupCommand(ctx: Ctx, msg: Message, name: string, settings: Sett
       if (msg.from && !msg.sender_chat) {
         await regressioAction(ctx, msg, msg.from, msg.text ?? msg.caption ?? "");
       }
+      return;
+    case "analyysi":
+    case "analysoi":
+      if (msg.from && !msg.sender_chat) {
+        const q = (msg.text ?? msg.caption ?? "").replace(/^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?\s*/i, "").trim();
+        await analystCommand(ctx, msg, msg.from, q, settings);
+      }
+      return;
+    case "ai":
+      await aiAdminCommand(ctx, msg, msg.from ?? null, msg.text ?? msg.caption ?? "", settings);
       return;
     case "ehdota":
       if (msg.from && !msg.sender_chat) await suggestCommand(ctx, msg, msg.from, settings);
@@ -1403,8 +1440,15 @@ async function privateResults(ctx: Ctx, msg: Message, user: User, text: string, 
   }
 }
 
-async function groupResults(ctx: Ctx, msg: Message, user: User, text: string, settings: Settings): Promise<void> {
-  const parsed = parseResults(text);
+async function groupResults(
+  ctx: Ctx,
+  msg: Message,
+  user: User,
+  text: string,
+  settings: Settings,
+  preparsed?: ReturnType<typeof parseResults>,
+): Promise<void> {
+  const parsed = preparsed ?? parseResults(text);
   if (parsed.results.length === 0) return; // ordinary chat
   const outcome = await recordResults(ctx, user, parsed.results, text);
 
@@ -1711,9 +1755,126 @@ Regressoidut pisteet: ${regressedScore.toFixed(1)} / ${maxTotal}`;
   // The week's league table goes under the podium (the day's placements are saved above, so it counts).
   const league = await leagueBlockForDay(ctx, day);
   const summary = renderSummary({ day, standings, results, names, blowoutReport, newWorstAlerts });
-  await sendToGroup(ctx, settings, league ? `${summary}\n\n${league}` : summary);
+  const sent = await sendToGroup(ctx, settings, league ? `${summary}\n\n${league}` : summary);
   await markFinalized(ctx.db, day, ctx.now.toISOString());
+  try {
+    await enqueueAiJob(ctx.db, {
+      eventKey: `day_finalized:${day}`,
+      kind: "day_finalized",
+      targetDay: day,
+      chatId: settings.groupChatId!,
+      threadId: settings.groupThreadId,
+      replyToMessageId: sent.message_id,
+      context: {
+        had_blowout: blowout.isBlowout,
+        blowout_winner: blowoutReport?.winnerName ?? null,
+        new_worst_count: newWorstAlerts.length,
+      },
+      nowIso: ctx.now.toISOString(),
+    });
+  } catch (err) {
+    console.warn("day_finalized ai job enqueue failed", err);
+  }
   await refreshBoardSafely(ctx, settings, [day]); // flip the board to "closed"
+}
+
+const DEFAULT_ANALYST_PROMPT = "Tee tiivis yleiskatsaus viime päivien pelituloksista, trendeistä ja tilastopoiminnoista.";
+
+async function analystCommand(
+  ctx: Ctx,
+  msg: Message,
+  user: User,
+  questionText: string,
+  settings: Settings,
+): Promise<void> {
+  const mode = await getAiMode(ctx.db);
+  if (mode === "off") {
+    await reply(ctx, msg, "AI-analyytikko ei ole tällä hetkellä päällä.");
+    return;
+  }
+  if (msg.chat.type === "private") {
+    if (settings.groupChatId === null) {
+      await reply(ctx, msg, "Botti ei ole vielä yhdistetty ryhmään.");
+      return;
+    }
+    if (!(await isGroupMember(ctx, settings.groupChatId, user.id))) {
+      await reply(ctx, msg, "Vain ryhmän jäsenet voivat käyttää AI-analyytikkoa.");
+      return;
+    }
+  }
+  const cooldownMs = msg.chat.type === "private" ? 30_000 : 180_000;
+  const cd = await checkAnalystCooldown(ctx.db, msg.chat.id, ctx.now, cooldownMs);
+  if (!cd.allowed) {
+    const text = cd.activeJob
+      ? "⏳ Analyytikko käsittelee juuri edellistä pyyntöä, odota hetki."
+      : `⏳ Analyytikko on jäähdyttelyssä (${cd.waitSec} s).`;
+    await reply(ctx, msg, text);
+    return;
+  }
+
+  const promptText = (questionText || "").trim() || DEFAULT_ANALYST_PROMPT;
+  const placeholder = await reply(ctx, msg, "🔎 Analysoidaan pelidataa…");
+  await enqueueAiJob(ctx.db, {
+    eventKey: `analyst_query:${msg.chat.id}:${msg.message_id}`,
+    kind: "analyst_query",
+    targetDay: today(ctx),
+    chatId: msg.chat.id,
+    threadId: msg.is_topic_message ? (msg.message_thread_id ?? null) : null,
+    replyToMessageId: msg.message_id,
+    placeholderMessageId: placeholder.message_id,
+    requestedBy: user.id,
+    promptText: promptText.slice(0, 600),
+    nowIso: ctx.now.toISOString(),
+  });
+}
+
+async function aiAdminCommand(
+  ctx: Ctx,
+  msg: Message,
+  user: User | null,
+  rawText: string,
+  settings: Settings,
+): Promise<void> {
+  if (settings.groupChatId === null) {
+    await reply(ctx, msg, "Botti ei ole vielä yhdistetty ryhmään.");
+    return;
+  }
+  const anonymousAdmin = msg.chat.id === settings.groupChatId && msg.sender_chat?.id === msg.chat.id;
+  if (!anonymousAdmin) {
+    if (!user) return;
+    try {
+      const m = await ctx.tg.call<ChatMember>("getChatMember", { chat_id: settings.groupChatId, user_id: user.id });
+      if (m.status !== "creator" && m.status !== "administrator") {
+        await reply(ctx, msg, "Vain ryhmän ylläpitäjät voivat hallita AI-tilaa.");
+        return;
+      }
+    } catch {
+      await reply(ctx, msg, "Admin-oikeuksien tarkistus epäonnistui.");
+      return;
+    }
+  }
+
+  const arg = rawText.replace(/^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?\s*/i, "").trim().toLowerCase();
+  if (arg === "live" || arg === "off" || arg === "dryrun" || arg === "dry_run" || arg === "dry-run") {
+    const nextMode: AiMode = arg === "live" ? "live" : arg === "off" ? "off" : "dry_run";
+    await setAiMode(ctx.db, nextMode);
+    await reply(ctx, msg, `🤖 AI-tila asetettu: <b>${nextMode}</b>`);
+    return;
+  }
+
+  const stats = await getAiStats(ctx.db);
+  const lines = [
+    `🤖 <b>AI-analyytikko</b>`,
+    `Tila: <b>${stats.mode}</b>`,
+    `Jonossa: ${stats.counts.pending} · Käsittelyssä: ${stats.counts.claimed}`,
+    `Valmiit: ${stats.counts.done} · Dry-run: ${stats.counts.dry_run} · Ohitettu: ${stats.counts.skipped} · Virhe: ${stats.counts.failed}`,
+  ];
+  if (stats.latestCompleted?.completed_at) {
+    const lastDay = stats.latestCompleted.completed_at.slice(0, 10);
+    lines.push(`Viimeisin ajo: ${lastDay} (${stats.latestCompleted.kind}, ${stats.latestCompleted.status})`);
+  }
+  lines.push("", "Vaihto: <code>/ai dryrun</code> | <code>/ai live</code> | <code>/ai off</code>");
+  await reply(ctx, msg, lines.join("\n"));
 }
 
 /** Runs every minute: posts podiums for days that have closed, then keeps today's board in sync. */

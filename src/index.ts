@@ -1,3 +1,4 @@
+import { handleAiRequest } from "./ai_bridge";
 import { handleUpdate, tick, type Ctx } from "./bot";
 import { syncCommandMenus } from "./commands";
 import { setSetting } from "./db";
@@ -10,6 +11,7 @@ export interface Env {
   AI?: Ai;
   TELEGRAM_BOT_TOKEN: string;
   WEBHOOK_SECRET: string;
+  AI_API_SECRET?: string;
   TIMEZONE: string;
   CLOSE_TIME: string;
   /** Only for local testing against a fake Telegram API. */
@@ -165,6 +167,10 @@ export default {
           { status: 500 },
         );
       }
+    }
+
+    if (url.pathname.startsWith("/ai/")) {
+      return handleAiRequest(request, env, context(env));
     }
 
     if (url.pathname === "/") return new Response("Daily games bot is running.");
