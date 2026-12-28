@@ -239,7 +239,7 @@ describe("ai_bridge", () => {
     expect(rows.results[1]?.prompt_text).toBe("ryhmäkysymys");
   });
 
-  it("enqueues day_finalized and league_closed jobs idempotently, respecting ai_mode='off'", async () => {
+  it("skips day_finalized auto-enqueue and enqueues league_closed idempotently, respecting ai_mode='off'", async () => {
     const tg = new FakeTelegram();
     await setupGroup(tg);
     const day = "2026-12-27"; // Sunday
@@ -248,27 +248,25 @@ describe("ai_bridge", () => {
     await handleUpdate(makeCtx(tg, "2026-12-27T10:00:00Z"), inGroup(anna, `${eralyShare(73, 500)}\n${krillionShare(165, 300)}\n${sizeItUpShare(400)}`));
     await handleUpdate(makeCtx(tg, "2026-12-27T10:05:00Z"), inGroup(ben, `${eralyShare(73, 400)}\n${krillionShare(165, 250)}\n${sizeItUpShare(350)}`));
 
-    // Finalize day on Sunday after close
+    // Finalize day on Sunday after close -> NO daily auto-analysis job
     const settings = { groupChatId: GROUP, groupThreadId: null, botUsername: BOT_USERNAME, botId: BOT_ID, commandMenus: null, dashboardUpdatedAt: null };
     await finalizeDay(makeCtx(tg, "2026-12-27T22:05:00Z"), settings, day);
 
     let jobs = await env.DB.prepare("SELECT * FROM ai_jobs ORDER BY id").all<AiJobRow>();
-    expect(jobs.results).toHaveLength(1);
-    expect(jobs.results[0]?.event_key).toBe(`day_finalized:${day}`);
-    expect(jobs.results[0]?.kind).toBe("day_finalized");
+    expect(jobs.results).toHaveLength(0);
 
-    // Trigger league_tick for the new week (Monday 2026-12-28)
+    // Trigger league_tick for the new week (Monday 2026-12-28) -> enqueues league_closed
     await setSetting(env.DB, "league_since", "2026-12-21");
     await leagueTick(makeCtx(tg, "2026-12-28T01:00:00Z"), settings);
     jobs = await env.DB.prepare("SELECT * FROM ai_jobs ORDER BY id").all<AiJobRow>();
-    expect(jobs.results).toHaveLength(2);
-    expect(jobs.results[1]?.event_key).toBe("league_closed:2026-12-21");
+    expect(jobs.results).toHaveLength(1);
+    expect(jobs.results[0]?.event_key).toBe("league_closed:2026-12-21");
 
     // ai_mode = 'off' suppresses new jobs
     await setAiMode(env.DB, "off");
     await handleUpdate(makeCtx(tg, "2026-12-28T10:00:00Z"), inGroup(anna, "/analyysi testi"));
     jobs = await env.DB.prepare("SELECT * FROM ai_jobs ORDER BY id").all<AiJobRow>();
-    expect(jobs.results).toHaveLength(2);
+    expect(jobs.results).toHaveLength(1);
   });
 
   it("handles claim, stale claim timeout, dry_run downgrade, live publish, and idempotent complete", async () => {

@@ -24,7 +24,7 @@ PROMPT_TEMPLATE = (
     "Tarvittaessa varmista luvut tai tee lisäanalyysi read-only SQL:llä komennolla "
     "/usr/bin/python3 /home/akseli/dailybotti_ai/query_db.py \"SELECT ...\" "
     "(älä koskaan arvaa tai keksi tilastoja päästä). "
-    "Kirjoita lyhyt, tiukka ja tehokas suomenkielinen vastaus (2-5 virkettä, emojeja saa käyttää, EI bullet-listoja, EI <b>-lihavointia, kaikki päivämäärät ISO-8601 YYYY-MM-DD) "
+    "Kirjoita ERITTÄIN tiivis, hauska ja sarkastinen suomenkielinen vastaus (1-3 iskevää virkettä, tavoite 150-350 merkkiä, emojeja saa käyttää, EI bullet-listoja, EI <b>-lihavointia, päivämäärät ISO-8601 YYYY-MM-DD) "
     "ja julkaise se ajamalla /usr/bin/python3 /home/akseli/dailybotti_ai/publish_comment.py --stdin "
     "JSON-muodossa: {{\"job_id\":{job_id},\"kind\":\"{kind}\",\"action\":\"post\",\"html\":\"...\",\"summary_fi\":\"...\"}}. "
     "Lopeta 1-2 rivin kuittaukseen."

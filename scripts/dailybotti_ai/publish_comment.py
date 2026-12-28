@@ -33,7 +33,7 @@ def validate_payload(payload: dict[str, Any], cfg: dict[str, Any], is_analyst: b
     if not html_text:
         raise ValueError("html-kenttä on pakollinen kun action == 'post'")
 
-    max_chars = int(cfg.get("max_analyst_chars", 1200)) if is_analyst else int(cfg.get("max_comment_chars", 900))
+    max_chars = int(cfg.get("max_analyst_chars", 700)) if is_analyst else int(cfg.get("max_comment_chars", 500))
     if len(html_text) > max_chars:
         raise ValueError(f"html on liian pitkä ({len(html_text)} > {max_chars} merkkiä). Tiivistä tekstiä.")
 
@@ -61,7 +61,7 @@ def publish(
     job_kind = str(payload.get("kind", "")).strip().lower()
     is_analyst = job_kind == "analyst_query" or payload.get("is_analyst") is True
     # Allow slightly longer check when kind wasn't passed; Worker also enforces exact per-kind limit.
-    if not job_kind and len(str(payload.get("html", ""))) > int(cfg.get("max_comment_chars", 1500)):
+    if not job_kind and len(str(payload.get("html", ""))) > int(cfg.get("max_comment_chars", 500)):
         is_analyst = True
 
     validated = validate_payload(payload, cfg, is_analyst=is_analyst)

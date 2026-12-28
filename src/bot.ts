@@ -1782,26 +1782,8 @@ Regressoidut pisteet: ${regressedScore.toFixed(1)} / ${maxTotal}`;
   // The week's league table goes under the podium (the day's placements are saved above, so it counts).
   const league = await leagueBlockForDay(ctx, day);
   const summary = renderSummary({ day, standings, results, names, blowoutReport, newWorstAlerts });
-  const sent = await sendToGroup(ctx, settings, league ? `${summary}\n\n${league}` : summary);
+  await sendToGroup(ctx, settings, league ? `${summary}\n\n${league}` : summary);
   await markFinalized(ctx.db, day, ctx.now.toISOString());
-  try {
-    await enqueueAiJob(ctx.db, {
-      eventKey: `day_finalized:${day}`,
-      kind: "day_finalized",
-      targetDay: day,
-      chatId: settings.groupChatId!,
-      threadId: settings.groupThreadId,
-      replyToMessageId: sent.message_id,
-      context: {
-        had_blowout: blowout.isBlowout,
-        blowout_winner: blowoutReport?.winnerName ?? null,
-        new_worst_count: newWorstAlerts.length,
-      },
-      nowIso: ctx.now.toISOString(),
-    });
-  } catch (err) {
-    console.warn("day_finalized ai job enqueue failed", err);
-  }
   await refreshBoardSafely(ctx, settings, [day]); // flip the board to "closed"
 }
 
@@ -1903,7 +1885,7 @@ async function persoonaCommand(
         `<i>Muokannut: ${escapeHtml(current.updatedByName)} (${dateStr})</i>`,
       );
     } else {
-      lines.push("<i>Oletuspersoona käytössä: asiantunteva urheilustudio + kevyt kaveriporukan piikittely.</i>");
+      lines.push("<i>Oletuspersoona käytössä: erittäin tiivis, humoristinen ja sarkastinen pelianalyytikko.</i>");
     }
     lines.push(
       "",

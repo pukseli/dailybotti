@@ -4,7 +4,6 @@
 // themselves. The contest is standalone from the daily games; its medals appear in /leaderboard and /me.
 
 import { dayIsClosed, EXPECTED_PLAYERS, isGroupMember, reply, sendToGroup, today, tryCall, type Ctx } from "./chat";
-import { enqueueAiJob } from "./ai_bridge";
 import { allPlayers, savePlacements, upsertPlayer, type Settings } from "./db";
 import { displayNames, escapeHtml, fit } from "./render";
 import { placeMark, rank } from "./scoring";
@@ -541,26 +540,11 @@ async function closeVote(ctx: Ctx, settings: Settings, day: string): Promise<voi
     );
   }
   const names = displayNames(await allPlayers(ctx.db));
-  const sent = await sendToGroup(
+  await sendToGroup(
     ctx,
     settings,
     imitation ? renderResults(imitation, names) : "🎭 Äänestys päättyi, mutta kukaan ei äänestänyt.",
   );
-  if (imitation) {
-    try {
-      await enqueueAiJob(ctx.db, {
-        eventKey: `imitation_closed:${day}`,
-        kind: "imitation_closed",
-        targetDay: day,
-        chatId: settings.groupChatId!,
-        threadId: settings.groupThreadId,
-        replyToMessageId: sent.message_id,
-        nowIso: ctx.now.toISOString(),
-      });
-    } catch (err) {
-      console.warn("imitation_closed ai job enqueue failed", err);
-    }
-  }
 }
 
 // ---------- updates ----------
