@@ -1121,6 +1121,21 @@ describe("Daily Mättö Christmas & New Year seasonal theme", () => {
     }
   });
 
+  it("uses the same stat for win and lose stakes in every theme, with the old values backed up", async () => {
+    const mismatched = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM matto_themes WHERE lose_stat <> win_stat",
+    ).first<{ n: number }>();
+    expect(mismatched?.n).toBe(0);
+
+    const backup = await env.DB.prepare(
+      `SELECT COUNT(*) AS n, SUM(b.lose_stat <> b.win_stat) AS differed
+       FROM matto_theme_stakes_backup b JOIN matto_themes t ON t.id = b.theme_id AND t.win_stat = b.win_stat`,
+    ).first<{ n: number; differed: number }>();
+    const themes = await env.DB.prepare("SELECT COUNT(*) AS n FROM matto_themes").first<{ n: number }>();
+    expect(backup?.n).toBe(themes?.n);
+    expect(backup?.differed).toBeGreaterThan(0);
+  });
+
   it("runs seasonal games with matching day themes and festive emoji copy across periods", async () => {
     const cases = [
       { day: "2026-12-11", now: "2026-12-11T10:00:00Z", tag: "12-11", emoji: "🎄", label: "Jouluteema", cardEmoji: "🎁" },
