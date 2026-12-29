@@ -73,6 +73,27 @@ export interface CustomPromptEntry {
 export const MAX_CUSTOM_PROMPT_LEN = 1000;
 const MAX_PROMPT_HISTORY = 10;
 
+export const FORMAT_RULES_PROMPT = `MUOTOILU (ehdoton):
+- ÄLÄ KOSKAAN kirjoita yhtä pitkää tekstiseinää tai tunge pelaajien pisteitä/mitaleita samaan lauseeseen peräkkäin.
+- Käytä selkeitä rivinvaihtoja (\\n) ja tyhjiä rivejä (\\n\\n) osioiden välissä (otsikko → tulosrivit → lyhyt kuitti).
+- Kun esität tuloksia, mitaleja tai pelaajavertailuja, laita jokainen pelaaja tai tulos OMALLE RIVILLEEN mitali-/numeronappulaemojilla ja ·-erottimella (tai kapealla <pre>-taulukolla mobiilille):
+
+🏆 Otsikko (2026-10-26 – 2026-12-27)
+
+🥇 pukseli · 12/0/0 (12)
+🥈 Könö · 1/2/7 (10)
+🥉 Allu · 0/6/3 (9)
+4️⃣ Oja · 0/3/2 (5)
+
+Lyhyt 1–2 virkkeen sarkastinen kuitti loppuun 🎯
+
+- EI bullet-listoja (•, -, *) eikä <b>-lihavointia.
+- Kaikki päivämäärät AINA ISO-8601 (YYYY-MM-DD).`;
+
+export const DEFAULT_STYLE_AND_FORMAT_PROMPT = `TYYLI: Erittäin tiivis, kuivakan sarkastinen ja humoristinen pelianalyytikko (hyväntahtoinen kuittailu oikeiden tilastojen pohjalta). Pelkkä ydin: siististi rivitetty tulosblokki + 1–2 iskevää virkettä (tavoite ~150–450 merkkiä, ei pohjustuksia tai raportointikieltä).
+
+${FORMAT_RULES_PROMPT}`;
+
 export async function getCustomPrompt(db: D1Database): Promise<CustomPromptEntry | null> {
   const row = await db.prepare("SELECT value FROM settings WHERE key = 'ai_custom_prompt'").first<{ value: string }>();
   if (!row?.value) return null;
@@ -649,7 +670,25 @@ export async function handleAiRequest(request: Request, env: Env, ctx: Ctx): Pro
         .bind(id)
         .all<{ id: number; kind: AiJobKind; target_day: string | null; status: AiJobStatus; completed_at: string | null; response_text: string | null }>(),
     ]);
-    return Response.json({ ok: true, job, ai_mode: aiMode, custom_prompt: customPrompt, recent_comments: recent.results });
+    const effectiveCustomPrompt: CustomPromptEntry = customPrompt
+      ? {
+          ...customPrompt,
+          text: `${FORMAT_RULES_PROMPT}\n\nRyhmän /persoona-ohje:\n${customPrompt.text}`,
+        }
+      : {
+          text: DEFAULT_STYLE_AND_FORMAT_PROMPT,
+          updatedById: 0,
+          updatedByName: "system",
+          updatedAt: ctx.now.toISOString(),
+        };
+    return Response.json({
+      ok: true,
+      job,
+      ai_mode: aiMode,
+      custom_prompt: effectiveCustomPrompt,
+      format_rules: FORMAT_RULES_PROMPT,
+      recent_comments: recent.results,
+    });
   }
 
   const completeMatch = /^\/ai\/jobs\/(\d+)\/complete$/.exec(path);

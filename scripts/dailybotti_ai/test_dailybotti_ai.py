@@ -141,12 +141,19 @@ class TestPublishAndWatcher(unittest.TestCase):
             self.assertEqual(len(lines), 1)
             self.assertEqual(json.loads(lines[0])["effective_action"], "dry_run")
 
-            # Reject non-ISO date, bold tags, and bullet lists
+            # Reject non-ISO date, bold tags, bullet lists, and single-line wall of text
+            wall_of_text = (
+                "Pukselin voittamina overall-päivinä jaksolla 2026-10-26 mitalikärkeä pitää pukseli itse. "
+                "Overall-mitalit jakautuvat näinä päivinä seuraavasti: pukseli 12/0/0 (12), Könö 1/2/7 (10), "
+                "Allu 0/6/3 (9) ja Oja 0/3/2 (5). Kolmen päiväpelin yhteismitaleissa pukseli johtaa myös "
+                "ylivoimaisesti ja Könö seuraa kakkosena keräten pronssia."
+            )
             for bad_html in (
                 "Päivä 27.12.2026",
                 "<b>Lihavoitu</b> 2026-12-27",
                 "Yhteenveto 2026-12-27\n• Eka kohta",
                 "Yhteenveto 2026-12-27\n- Eka kohta",
+                wall_of_text,
             ):
                 with self.assertRaises(ValueError, msg=bad_html):
                     publish_comment.publish(
@@ -155,6 +162,21 @@ class TestPublishAndWatcher(unittest.TestCase):
                         dry_run_local=True,
                         history_path=hist,
                     )
+
+            # Well-formatted multi-line result passes cleanly
+            nice_html = (
+                "🏆 Overall (2026-10-26 – 2026-12-27)\n\n"
+                "🥇 pukseli · 12/0/0 (12)\n"
+                "🥈 Könö · 1/2/7 (10)\n\n"
+                "Tiukkaa tekemistä kaikilta 🎯"
+            )
+            res_nice = publish_comment.publish(
+                {"job_id": 9, "kind": "analyst_query", "action": "post", "html": nice_html},
+                cfg=cfg,
+                dry_run_local=True,
+                history_path=hist,
+            )
+            self.assertEqual(res_nice["effective_action"], "dry_run")
 
     def test_cleanup_finished_conversations_only_touches_dailybotti_ai(self) -> None:
         calls: list[tuple[str, dict]] = []

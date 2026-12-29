@@ -371,6 +371,21 @@ describe("ai_bridge", () => {
     expect(tg.lastTextTo(GROUP)).toContain("Oletuspersoona");
     expect(tg.lastTextTo(GROUP)).toContain("/persoona lisaa");
 
+    // Without user /persoona, GET /ai/jobs/:id still delivers default sarcastic style + formatting rules,
+    // while GET /ai/status reports has_custom_prompt: false
+    await handleUpdate(makeCtx(tg, t0), inGroup(anna, "/analyysi oletustyyli?"));
+    const defaultJobRow = await env.DB.prepare("SELECT id FROM ai_jobs ORDER BY id DESC LIMIT 1").first<{ id: number }>();
+    const defaultJobResp = (await (
+      await handleAiRequest(aiReq(`/ai/jobs/${defaultJobRow!.id}`), e, makeCtx(tg, t0))
+    ).json()) as { custom_prompt: { text: string; updatedByName: string } | null };
+    expect(defaultJobResp.custom_prompt?.text).toContain("OMALLE RIVILLEEN");
+    expect(defaultJobResp.custom_prompt?.text).toContain("sarkastinen");
+    expect(defaultJobResp.custom_prompt?.updatedByName).toBe("system");
+    const stDefault = (await (await handleAiRequest(aiReq("/ai/status"), e, makeCtx(tg, t0))).json()) as {
+      has_custom_prompt: boolean;
+    };
+    expect(stDefault.has_custom_prompt).toBe(false);
+
     // Set persona directly (any group member can do it)
     await handleUpdate(makeCtx(tg, t0), inGroup(ben, "/persoona Puhu kuin Mertaranta"));
     expect(tg.lastTextTo(GROUP)).toContain("Puhu kuin Mertaranta");
@@ -379,13 +394,15 @@ describe("ai_bridge", () => {
     await handleUpdate(makeCtx(tg, "2026-12-27T12:01:00Z"), inGroup(chris, "/persoona lisaa Kehu aina Krillion-pelaajia"));
     expect(tg.lastTextTo(GROUP)).toContain("Puhu kuin Mertaranta\nKehu aina Krillion-pelaajia");
 
-    // Verify GET /ai/jobs/:id exposes custom_prompt
+    // Verify GET /ai/jobs/:id exposes custom_prompt merged with formatting rules
     await handleUpdate(makeCtx(tg, "2026-12-27T12:02:00Z"), inGroup(anna, "/analyysi kuka johtaa?"));
     const jobRow = await env.DB.prepare("SELECT id FROM ai_jobs ORDER BY id DESC LIMIT 1").first<{ id: number }>();
     const jobResp = (await (
       await handleAiRequest(aiReq(`/ai/jobs/${jobRow!.id}`), e, makeCtx(tg, "2026-12-27T12:02:10Z"))
-    ).json()) as { custom_prompt: { text: string; updatedByName: string } | null };
-    expect(jobResp.custom_prompt?.text).toBe("Puhu kuin Mertaranta\nKehu aina Krillion-pelaajia");
+    ).json()) as { custom_prompt: { text: string; updatedByName: string } | null; format_rules?: string };
+    expect(jobResp.custom_prompt?.text).toContain("Puhu kuin Mertaranta\nKehu aina Krillion-pelaajia");
+    expect(jobResp.custom_prompt?.text).toContain("OMALLE RIVILLEEN");
+    expect(jobResp.format_rules).toContain("MUOTOILU");
     expect(jobResp.custom_prompt?.updatedByName).toBe("Chris");
 
     // History shows previous version with ISO date

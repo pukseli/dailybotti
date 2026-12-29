@@ -176,6 +176,11 @@ def validate_style_rules(text: str) -> list[str]:
     plain = re.sub(r"<[^>]+>", "", text or "")
     if re.search(r"(?m)^\s*(?:[•●▪◦]|[-*]\s+)", plain):
         errors.append("EI bullet-listoja (•, -, *) — kirjoita lyhyet ja tiiviit virkkeet")
+    stripped = plain.strip()
+    if len(stripped) > 280 and "\n" not in stripped:
+        errors.append(
+            "Vastaus on yhtä tekstiseinää ilman rivinvaihtoja — jaa tulokset ja kommentti siististi omille riveilleen"
+        )
     return errors
 
 
